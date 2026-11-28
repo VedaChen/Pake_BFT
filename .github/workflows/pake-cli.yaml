@@ -44,6 +44,15 @@ on:
         required: false
         type: boolean
         default: true
+      bundle_webview:
+        description: "是否内嵌离线 WebView2（auto=按环境：正式内嵌/测试不内嵌）"
+        required: false
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
+        default: auto
       publish_release:
         description: "构建完成后自动发布到 GitHub Release（tag: v<版本>）"
         required: false
@@ -76,17 +85,22 @@ jobs:
         env:
           PLATFORM: ${{ inputs.platform || 'all' }}
           ENVIRONMENT: ${{ inputs.environment || 'all' }}
+          BUNDLE_OVERRIDE: ${{ inputs.bundle_webview || 'auto' }}
         run: |
           node -e '
             const platform = process.env.PLATFORM;
             const environment = process.env.ENVIRONMENT;
+            // auto keeps the per-environment default; true/false forces the size
+            const bundleOverride = (process.env.BUNDLE_OVERRIDE || "auto").toLowerCase();
+            const withBundle = (fallback) =>
+              bundleOverride === "auto" ? fallback : bundleOverride === "true";
 
             const envs = [];
             if (environment === "all" || environment === "prod") {
-              envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
+              envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
             }
             if (environment === "all" || environment === "test") {
-              envs.push({ key: "test", name: "百分兔测试", url: "https://tiku.baifentu.net/web_app/#/", domain: "tiku.baifentu.net", bundle: false });
+              envs.push({ key: "test", name: "百分兔测试", url: "https://tiku.baifentu.net/web_app/#/", domain: "tiku.baifentu.net", bundle: withBundle(false) });
             }
 
             const osList = [];
