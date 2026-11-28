@@ -1,5 +1,5 @@
 > **本仓库是「百分兔」桌面端的打包仓库**（基于 [tw93/Pake](https://github.com/tw93/Pake) fork，用 Pake CLI + Tauri 生成 Windows / macOS 安装包）。
-> 完整技术细节、参数含义、踩过的坑见 **[BFT_BUILD.md](./BFT_BUILD.md)**。下面是接手同学的快速上手。
+> 完整技术细节、参数含义、踩过的坑见 **[BFT_BUILD.md](./BFT_BUILD.md)**，发版与构建记录见 **[RELEASE_LOG.md](./RELEASE_LOG.md)**。下面是接手同学的快速上手。
 
 ---
 
@@ -14,7 +14,7 @@
    - macOS：`assets/bft-icon.png`（≥256×256，PNG；**macOS 不能用 ico**，Pake 转换会失败并回退成默认图标）
 4. 若你的 fork 私有，注意 Actions 在私有仓库有额度限制，且部分 runner（如 `macos-latest`）可能不可用，建议保持公开
 
-## 二、触发打包（一个 Action 出全部安装包）
+## 二、触发打包（手动触发，按需选择平台与环境）
 
 ### 2.1 前置检查（一次性）
 
@@ -25,30 +25,48 @@
 
 ### 2.2 操作步骤
 
-> 推送 `main` 分支也会自动触发打包（使用默认版本号 `1.1.6`，可在 workflow 中修改）。`preview` 分支用于开发，推送不会触发打包。
+> 本仓库的打包 workflow（`.github/workflows/pake-cli.yaml`）**已关闭 `push` 自动触发，仅支持手动触发（`workflow_dispatch`）**。
 
-1. 进入 **Actions** 标签页
-2. 左侧选 **打包百分兔（正式+测试 · Windows+macOS）**
-3. **Run workflow**，只需要填 5 个参数：
+1. 先确认当前最新版本号（确保新版本号严格递增，如已有 `v1.1.54` 则填 `1.1.55`）
+2. 进入 **Actions** 标签页，左侧选 **打包百分兔（正式+测试 · Windows+macOS+Linux）**
+3. 点击 **Run workflow**，按需填写参数：
 
-| 参数             | 说明                         | 建议                                             |
-| ---------------- | ---------------------------- | ------------------------------------------------ |
-| `app_version`    | 版本号，**每次必须比上次大** | 例 `1.1.4`                                       |
-| `window_mode`    | 窗口模式                     | `fullscreen`（全屏无按钮，网页「退出应用」退出） |
-| `platform`       | 打哪些平台                   | `all`                                            |
-| `environment`    | 打哪些环境                   | `all`（正式+测试）                               |
-| `merge_artifact` | 是否合并成一个压缩包         | `true`                                           |
+| 参数              | 说明                                 | 可选值 / 默认值                                                     |
+| ----------------- | ------------------------------------ | ------------------------------------------------------------------- |
+| `app_version`     | 版本号，**每次必须比上次大**（必填） | 例 `1.1.55`                                                         |
+| `window_mode`     | 窗口模式                             | `fullscreen`（默认，全屏无按钮）/ `window` / `frameless`            |
+| `platform`        | 要打包的平台                         | `windows`（默认）/ `macos` / `linux` / `all`                        |
+| `environment`     | 要打包的环境                         | `prod`（默认，正式）/ `test`（测试）/ `all`                         |
+| `merge_artifact`  | 是否把本次产物合并成一个 zip         | `true`（默认）/ `false`                                             |
+| `publish_release` | 是否自动发布到 GitHub Release        | `true`（默认）/ `false`                                             |
 
-一次运行会并行产出 **8 个安装包**：正式/测试 × Windows(x64, arm64) × macOS(arm64, x64)。
-URL、产品名、域名锁定、图标、WebView2（正式内嵌/测试小包）都已在 workflow 里写死，**不用手填**。
+URL、产品名、域名锁定、图标、禁用冷启动恢复旧页面（`--no-restore-last-url`）、WebView2（正式内嵌离线包 / 测试小包）都已在 workflow 里配置好，**不用手填**。
 
-### 2.3 命令行触发（可选）
+### 2.3 命令行触发（供开发者 / Agent 使用）
 
 ```bash
 export GH_TOKEN=<你的 token，需 repo + workflow 权限>
 
-gh workflow run "打包百分兔（正式+测试 · Windows+macOS）" --repo <你的账号>/Pake_BFT   -f app_version="1.1.4"   -f window_mode="fullscreen"   -f platform="all"   -f environment="all"   -f merge_artifact=true
+# 1. 先查当前最新 Release 版本，确保 app_version 递增
+gh release list --repo VedaChen/Pake_BFT --limit 5
+
+# 2. 仅打 Windows 正式环境安装包（默认最常用：x64 + arm64）
+gh workflow run pake-cli.yaml --repo VedaChen/Pake_BFT --ref main \
+  -f app_version="1.1.55" \
+  -f window_mode="fullscreen" \
+  -f platform="windows" \
+  -f environment="prod"
+
+# 3. 如需打全平台 + 正式/测试全部安装包
+gh workflow run pake-cli.yaml --repo VedaChen/Pake_BFT --ref main \
+  -f app_version="1.1.55" \
+  -f window_mode="fullscreen" \
+  -f platform="all" \
+  -f environment="all"
 ```
+
+> Agent 提示：使用 `workflow_dispatch` 前需先在当前分支推送最新代码，并在 **[RELEASE_LOG.md](./RELEASE_LOG.md)** 补充本次修复与构建记录；若 Windows 环境下 `git push` 阻塞于弹窗凭证，可临时使用 `gh` 凭证：
+> `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin main`
 
 ## 三、下载产物
 
@@ -122,7 +140,8 @@ cd <仓库目录>
 | 坑                         | 说明                                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | 中文名打包失败             | 必须传 `installer_language=zh-CN`（默认 `en-US` 代码页打不了中文，`light.exe` 报错）                        |
-| 装了新包没变化             | 同版本 msi 不会替换已安装的 exe，**每次必须递增 `app_version`**；或先卸载再装                               |
+| 装了新包没变化 / 旧进程占用 | 已在 `tauri.windows.conf.json` 开启 `allowDowngrades: true` 并在 `assets/main.wxs` 安装校验前自动结束运行中的旧进程（`CloseRunningApp`），配合 `REINSTALLMODE=amus` 强制覆盖旧版；发版时仍建议递增 `app_version` |
+| 冷启动回到上次退出前的页面 | CI 与 `scripts/build.ps1` 已默认传入 `--no-restore-last-url`，冷启动统一回到入口首页并保留登录态 Cookie / localStorage |
 | macOS 图标不生效           | macOS 只认 png/icns，传 `.ico` 会静默回退默认图标；仓库已放 `assets/bft-icon.png`                           |
 | arm64 msi 构建报 ENOENT    | Pake 按 `aarch64` 找文件、Tauri 实际写 `arm64`；workflow 已有兜底从 bundle 目录取回                         |
 | macOS 打不开提示「已损坏」 | 未签名/未公证，右键 →「打开」，或 `系统设置 → 隐私与安全性 → 仍要打开`                                      |
