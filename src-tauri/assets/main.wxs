@@ -43,13 +43,13 @@
             <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="!(loc.DowngradeErrorMessage)" AllowSameVersionUpgrades="yes" />
         {{/if}}
 
-        <!-- Stop running app before InstallValidate so locked exe does not block overwrite -->
+        <!-- Stop running app (wait for handle release) and uninstall any legacy non-MSI installation before InstallValidate -->
         <CustomAction
             Id="CloseRunningApp"
             Directory="TARGETDIR"
             Execute="immediate"
             Return="ignore"
-            ExeCommand="powershell.exe -NoProfile -WindowStyle Hidden -Command &quot;$n = [System.IO.Path]::GetFileNameWithoutExtension('[!Path]'); if ($n) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force }&quot;" />
+            ExeCommand="powershell.exe -NoProfile -WindowStyle Hidden -Command &quot;$n = [System.IO.Path]::GetFileNameWithoutExtension('[!Path]'); if ($n) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue }; $reg = @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'); Get-ItemProperty $reg -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq '{{product_name}}' -and $_.UninstallString -and $_.UninstallString -notmatch 'msiexec' } | ForEach-Object { if ($_.UninstallString -match '^\x22?([^\x22]+?\.exe)\x22?') { Start-Process -FilePath $matches[1] -ArgumentList '/S' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue } }&quot;" />
 
         <InstallExecuteSequence>
             <Custom Action="CloseRunningApp" Before="InstallValidate">NOT Installed</Custom>
