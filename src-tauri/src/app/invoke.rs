@@ -1,5 +1,6 @@
 use crate::app::navigation::{history_step, reload_window};
 use crate::app::notification::{self, NotificationOutcome, NotificationParams};
+use crate::app::window::MultiWindowState;
 use crate::util::{
     check_file_or_append, get_download_dir, get_download_message_with_lang,
     sanitize_download_filename, show_toast, MessageType,
@@ -10,7 +11,7 @@ use std::sync::OnceLock;
 use tauri::http::Method;
 use tauri::{command, AppHandle, Manager, Url, WebviewWindow};
 use tauri_plugin_http::reqwest::header::{
-    HeaderMap, HeaderValue, COOKIE, LOCATION, REFERER, USER_AGENT,
+    HeaderMap, HeaderValue, CONTENT_TYPE, COOKIE, LOCATION, REFERER, USER_AGENT,
 };
 use tauri_plugin_http::reqwest::{redirect::Policy, Client, ClientBuilder, Request, Response};
 use tokio::io::AsyncWriteExt;
@@ -526,6 +527,386 @@ pub fn webview_navigate(window: WebviewWindow, action: String) -> Result<(), Str
         other => Err(format!(
             "Unknown webview_navigate action '{other}' (expected reload|back|forward)"
         )),
+    }
+}
+
+/// Update packages are only accepted from the app's own server. A remote page
+/// must never be able to point this at an arbitrary installer.
+const UPDATE_HOSTS: [&str; 2] = ["sc.baifentu.net", "tiku.baifentu.net"];
+
+#[derive(serde::Serialize)]
+pub struct AppInfo {
+    version: String,
+    os: &'static str,
+    arch: &'static str,
+}
+
+/// Read-only identity used by the page to compare its own version with the
+/// latest published release.
+#[command]
+pub fn app_info(app: AppHandle) -> AppInfo {
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct InstallUpdateParams {
+    url: String,
+    filename: Option<String>,
+    language: Option<String>,
+}
+
+/// The packaged entry host is accepted as well, so the production and test
+/// domains keep working without listing them twice.
+fn update_host_allowed(app: &AppHandle, url: &Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if UPDATE_HOSTS
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        return true;
+    }
+    app.try_state::<MultiWindowState>()
+        .map(|state| {
+            state.pake_config.windows.iter().any(|window| {
+                Url::from_str(&window.url)
+                    .ok()
+                    .and_then(|entry| entry.host_str().map(str::to_owned))
+                    .is_some_and(|entry_host| entry_host.eq_ignore_ascii_case(host))
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn update_package_name(requested: Option<&str>, url: &Url) -> String {
+    let candidate = requested
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "update".to_string());
+    sanitize_download_filename(&candidate)
+}
+
+/// Download into a private temp folder and reject truncated bodies: a half
+/// written installer would otherwise fail deep inside the platform installer.
+async fn fetch_update_package(
+    window: &WebviewWindow,
+    url: Url,
+    filename: &str,
+) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join("bft-update");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("Failed to create the update folder: {e}"))?;
+    let target = dir.join(filename);
+    let _ = tokio::fs::remove_file(&target).await;
+
+    let client = download_client()?;
+    let mut response = download_response(client, url, None, None, |hop| {
+        cookie_header_for_url(window, hop)
+    })
+    .await?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Update download failed with HTTP status {}",
+            response.status()
+        ));
+    }
+    // A single-page site falls back to index.html for unknown paths, which
+    // would otherwise be saved as a .msi and only fail inside the installer.
+    if let Some(content_type) = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    {
+        if content_type.starts_with("text/html") {
+            return Err("Update URL returned an HTML page instead of an installer".into());
+        }
+    }
+    let expected = response.content_length();
+
+    let write = async {
+        let mut file = tokio::fs::File::create(&target)
+            .await
+            .map_err(|e| format!("Failed to create the update file: {e}"))?;
+        let mut written: u64 = 0;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("Failed to read the update body: {e}"))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Failed to write the update file: {e}"))?;
+            written += chunk.len() as u64;
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Failed to finish the update file: {e}"))?;
+        Ok::<u64, String>(written)
+    }
+    .await;
+
+    let written = match write {
+        Ok(written) => written,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&target).await;
+            return Err(error);
+        }
+    };
+
+    if let Some(expected) = expected {
+        if expected != written {
+            let _ = tokio::fs::remove_file(&target).await;
+            return Err(format!(
+                "Update package is incomplete ({written} of {expected} bytes)"
+            ));
+        }
+    }
+
+    Ok(target)
+}
+
+/// Hand the package to `msiexec` and return immediately. The MSI closes the
+/// running app itself (`CloseRunningApp` in main.wxs) and relaunches it through
+/// `AUTOLAUNCHAPP`, so a cancelled UAC prompt leaves the current app alive.
+#[cfg(target_os = "windows")]
+fn start_installer(package: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    std::process::Command::new("msiexec")
+        .arg("/i")
+        .arg(package)
+        .args(["/passive", "/norestart", "AUTOLAUNCHAPP=1"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to start the installer: {e}"))
+}
+
+/// The running `.app` bundle. Resolved from the executable so an app installed
+/// outside `/Applications` is replaced in place instead of being duplicated.
+#[cfg(target_os = "macos")]
+fn current_app_bundle() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Failed to locate the app: {e}"))?;
+    for ancestor in exe.ancestors() {
+        if ancestor.extension().is_some_and(|ext| ext == "app") {
+            return Ok(ancestor.to_path_buf());
+        }
+    }
+    Err("Cannot locate the running app bundle".into())
+}
+
+#[cfg(target_os = "macos")]
+fn parent_is_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".bft-write-probe");
+    match std::fs::write(&probe, b"") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn find_app_in_image(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("Failed to read the update image: {e}"))?;
+    let mut found: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .collect();
+
+    if found.len() == 1 {
+        return Ok(found.remove(0));
+    }
+    if found.is_empty() {
+        return Err("The update image does not contain an app bundle".into());
+    }
+    Err("The update image contains more than one app bundle".into())
+}
+
+/// Mount the dmg, stage the new bundle next to the installed one, then swap
+/// directories by rename. A failed copy leaves the current app untouched, and
+/// `ditto` keeps extended attributes so the code signature survives.
+#[cfg(target_os = "macos")]
+fn install_macos_dmg(package: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    use std::process::Command;
+
+    let app_path = current_app_bundle()?;
+    if app_path.starts_with("/Volumes") {
+        return Err(
+            "The app is running from a mounted image; move it to Applications and retry".into(),
+        );
+    }
+    let parent = app_path
+        .parent()
+        .ok_or("Cannot locate the folder that holds the app")?;
+    if !parent_is_writable(parent) {
+        return Err(format!(
+            "The folder {} is not writable; install the update manually",
+            parent.display()
+        ));
+    }
+
+    let mount = std::env::temp_dir().join("bft-update-mount");
+    let _ = std::fs::remove_dir_all(&mount);
+    std::fs::create_dir_all(&mount)
+        .map_err(|e| format!("Failed to prepare the update mount point: {e}"))?;
+
+    let mounted = Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-nobrowse", "-noautoopen", "-mountpoint"])
+        .arg(&mount)
+        .arg(package)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+
+    let result = if !mounted {
+        Err("Failed to mount the update image".to_string())
+    } else {
+        (|| -> Result<(), String> {
+            let source = find_app_in_image(&mount)?;
+            let staged = parent.join(".bft-update-new.app");
+            let backup = parent.join(".bft-update-old.app");
+            let _ = std::fs::remove_dir_all(&staged);
+            let _ = std::fs::remove_dir_all(&backup);
+
+            let copied = Command::new("/usr/bin/ditto")
+                .arg(&source)
+                .arg(&staged)
+                .status()
+                .map_err(|e| format!("Failed to stage the update: {e}"))
+                .map(|status| status.success())
+                .unwrap_or(false);
+            if !copied {
+                let _ = std::fs::remove_dir_all(&staged);
+                return Err("Failed to copy the new app bundle".into());
+            }
+
+            std::fs::rename(&app_path, &backup)
+                .map_err(|e| format!("Failed to move the current app aside: {e}"))?;
+            if let Err(error) = std::fs::rename(&staged, &app_path) {
+                let _ = std::fs::rename(&backup, &app_path);
+                let _ = std::fs::remove_dir_all(&staged);
+                return Err(format!("Failed to install the new app bundle: {error}"));
+            }
+            // The replaced bundle holds the running executable; unlinking it is
+            // allowed on macOS, and the leftovers are only a disk-space concern.
+            let _ = std::fs::remove_dir_all(&backup);
+            Ok(())
+        })()
+    };
+
+    let _ = Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-force"])
+        .arg(&mount)
+        .status();
+    let _ = std::fs::remove_dir_all(&mount);
+    let _ = std::fs::remove_file(package);
+
+    result?;
+    Ok(app_path)
+}
+
+/// Start the new bundle after the old process is gone. Launching it while this
+/// instance still runs makes tauri-plugin-single-instance hand the launch back
+/// to the running app, which looks like "the update did nothing".
+#[cfg(target_os = "macos")]
+fn relaunch_macos(app_path: &std::path::Path) {
+    let _ = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("sleep 1; open -n \"$0\"")
+        .arg(app_path)
+        .spawn();
+}
+
+#[command]
+pub async fn install_update(
+    window: WebviewWindow,
+    app: AppHandle,
+    params: InstallUpdateParams,
+) -> Result<(), String> {
+    let url = Url::from_str(&params.url).map_err(|e| format!("Invalid update URL: {e}"))?;
+    if !update_host_allowed(&app, &url) {
+        return Err("Update downloads are limited to the app's own server".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    const PACKAGE_EXTENSION: &str = "msi";
+    #[cfg(target_os = "macos")]
+    const PACKAGE_EXTENSION: &str = "dmg";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    const PACKAGE_EXTENSION: &str = "";
+
+    let filename = update_package_name(params.filename.as_deref(), &url);
+    if PACKAGE_EXTENSION.is_empty()
+        || !filename
+            .to_ascii_lowercase()
+            .ends_with(&format!(".{PACKAGE_EXTENSION}"))
+    {
+        return Err(format!(
+            "Update package must be a .{PACKAGE_EXTENSION} file"
+        ));
+    }
+
+    let failure_toast =
+        || get_download_message_with_lang(MessageType::Failure, params.language.clone());
+    show_toast(
+        &window,
+        &get_download_message_with_lang(MessageType::Start, params.language.clone()),
+    );
+
+    let package = fetch_update_package(&window, url, &filename)
+        .await
+        .inspect_err(|_| show_toast(&window, &failure_toast()))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = &app;
+        start_installer(&package).inspect_err(|_| show_toast(&window, &failure_toast()))?;
+        show_toast(
+            &window,
+            &get_download_message_with_lang(MessageType::Success, params.language.clone()),
+        );
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_path = install_macos_dmg(&package).inspect_err(|_| {
+            show_toast(&window, &failure_toast());
+        })?;
+        show_toast(
+            &window,
+            &get_download_message_with_lang(MessageType::Success, params.language.clone()),
+        );
+        relaunch_macos(&app_path);
+        app.exit(0);
+        return Ok(());
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (&app, &package, &failure_toast);
+        Err("In-app updates are only supported on Windows and macOS".into())
     }
 }
 

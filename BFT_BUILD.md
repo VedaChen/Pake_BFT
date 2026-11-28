@@ -140,6 +140,93 @@ window.close();
 
 开关由 `scripts/ci/configure-bundle.mjs` 在打包前改写 `src-tauri/tauri.windows.conf.json` / `tauri.macos.conf.json`，本地脚本在结束后用 `git checkout` 还原。
 
+## 4.2 桌面端在线更新（网页「下载新版」）
+
+网页登录页右上角会在有新版本时出现「下载新版」按钮，点开是**可关闭的非强制弹窗**，确认后由壳负责下载并安装。
+
+### 4.2.1 分工
+
+| 环节 | 位置 |
+| ---- | ---- |
+| 读本机版本 / 平台 / 架构 | 壳命令 `app_info`（`src-tauri/src/app/invoke.rs`） |
+| 最新版本号、安装包地址、更新说明 | 静态清单 `<站点>/web_app/download/latest.json`（不走后端） |
+| 下载 + 安装 | 壳命令 `install_update` |
+| 读取清单、弹窗、版本比较、更新结果校验 | `webpage/src/api/appUpdate.js` + `LoginView.vue` |
+
+页面只有在 `window.__TAURI__` 存在时才走这套逻辑，普通浏览器里按钮不出现。
+
+### 4.2.2 清单格式
+
+`<站点>/web_app/download/latest.json`（生产 `https://sc.baifentu.net/web_app/download/latest.json`，
+测试 `https://tiku.baifentu.net/web_app/download/latest.json`）：
+
+```json
+{
+  "windows-x64": {
+    "version": "1.1.55",
+    "url": "https://tiku.baifentu.net/web_app/download/bft-win-x64-1.1.55.msi",
+    "notes": "修复 xxx"
+  },
+  "windows-arm64": { "version": "1.1.55", "url": "...", "notes": "" },
+  "macos-x64": { "version": "1.1.55", "url": "...", "notes": "" },
+  "macos-arm64": { "version": "1.1.55", "url": "...", "notes": "" }
+}
+```
+
+- key 按 `os-arch` 命名，页面用 `app_info()` 的结果选；缺哪个 key 就哪个平台不提示更新
+- `version` 必须与打包时的 `app_version` 完全一致，否则会一直提示更新
+- 清单请求带 `?t=时间戳` + `cache: no-store`，发布后立即生效
+
+### 4.2.3 两种平台的安装方式
+
+- **Windows**：下载到 `%TEMP%\bft-update\`，校验 `Content-Length` 与落盘字节一致后执行
+  `msiexec /i <msi> /passive /norestart AUTOLAUNCHAPP=1`，壳**不主动退出**——
+  由 `assets/main.wxs` 里的 `CloseRunningApp` 杀掉旧进程，装完由 `AUTOLAUNCHAPP` 拉起新版。
+  用户取消 UAC 时当前 App 仍然可用。
+- **macOS**：下载 dmg → `hdiutil attach` 挂载 → `ditto` 把 `.app` 暂存到**同一个父目录** →
+  目录 rename 原子替换（失败自动回滚）→ `sleep 1; open -n` 延迟重启。
+  延迟是为了避开 `tauri-plugin-single-instance`：新旧进程重叠时新实例会被旧实例挤掉。
+  如果 App 正从 dmg 挂载点运行（路径以 `/Volumes` 开头）或所在目录不可写，会直接报错让用户手动装。
+
+### 4.2.4 发版顺序（顺序错了会 404）
+
+1. 递增 `app_version` 打包
+2. 安装包上传到 `https://sc.baifentu.net/web_app/download/`（测试环境 `tiku.baifentu.net`）
+3. **最后**才更新 `latest.json`（先传包、后改清单，避免用户点到 404）
+4. 旧版本客户端重启后出现按钮 → 点击 → 自动更新 → 版本号变化、按钮消失
+
+> 安装包和清单都**不要**放 OSS：网页的 `request.js` 会把 `oss.baifentu.net` 改写成
+> `cdn.baifentu.net`，且 OSS 预签名只有 1 小时有效期，用户把弹窗放久了点下载就会 403。
+
+### 4.2.5 更新没装上的兜底
+
+点击下载时网页把目标版本写进 `localStorage.bft_pending_update`；下次启动比对当前版本：
+相等则提示「已更新到 vX」，仍小于则提示「上次更新未完成，请重新下载安装」，按钮不会消失。
+这样可以覆盖取消 UAC、安装被拦截、包损坏等没有回调的情况。
+
+### 4.2.6 为什么不复用后端的 `app_version` 表
+
+后端 `AppVersionServiceImpl.getSingleUrl()` 会把 `appUrl` 当成 OSS 对象重新预签名，
+自有域名会被拼成无效链接，必须改后端（3 行）才能用。改用静态清单后：
+后端 0 改动、无 1 小时时效、无 CDN 改写。以后若改成管理端维护，再切回接口即可。
+
+### 4.2.7 老版本客户端（没有 `app_info`）怎么过渡
+
+已经装出去的旧壳没有 `app_info` / `install_update` 命令，**必须手动装一次新包**才能进入自动更新，这是不可绕过的：
+旧壳的 `shell:allow-open` 默认只放行 `http(s)` / `mailto` / `tel`（打开本地 msi 会被拒），
+也没有 `shell:allow-execute`，页面没有任何办法启动安装器；`core:app:allow-version` 同样没授权，
+所以旧壳连自己的版本号都读不到。
+
+页面为此做了一层降级（`LoginView.vue` 的 `initLegacyShellUpdate`）：
+
+1. 调 `app_info` 失败 → 判定为旧壳，用 UA + `navigator.userAgentData` 推断平台/架构
+2. 读同一个 `latest.json`，按 `localStorage.bft_legacy_install_notice` 只提示一次
+3. 按钮变成「下载安装包」，走 `download_file` 存到系统「下载」目录，弹窗提示双击安装
+
+用户完成这一次手动安装后，后续版本全部走 4.2.3 的自动更新。发版时 `latest.json` 只需维护最新一条。
+
+
+
 ## 5. 已知坑（都是实际踩过的）
 
 ### 5.1 中文应用名必须 `--installer-language zh-CN`
@@ -222,6 +309,7 @@ cd <仓库目录>
 | `.github/workflows/pake-cli.yaml` | CI 打包（windows/macos 矩阵、参数映射、产物改名与兜底） |
 | `scripts/build.ps1`               | 本地交互式打包                                          |
 | `scripts/inject/quit-app.js`      | 网页「退出应用」→ Tauri 关窗                            |
+| `src-tauri/src/app/invoke.rs`     | 壳命令（含 `app_info` / `install_update` 在线更新）      |
 | `assets/bft-icon.ico`             | 应用图标（CI 用 raw URL 引用）                          |
 | `bin/`                            | Pake CLI 源码（一般不需要改）                           |
 | `src-tauri/`                      | Tauri 壳（一般不需要改）                                |
