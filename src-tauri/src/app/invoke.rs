@@ -532,7 +532,16 @@ pub fn webview_navigate(window: WebviewWindow, action: String) -> Result<(), Str
 
 /// Update packages are only accepted from the app's own server. A remote page
 /// must never be able to point this at an arbitrary installer.
-const UPDATE_HOSTS: [&str; 2] = ["sc.baifentu.net", "tiku.baifentu.net"];
+///
+/// Object storage and CDN are included because the production bundle embeds the
+/// WebView2 runtime (~140 MB); serving that from one small host would saturate
+/// its bandwidth during a rollout.
+const UPDATE_HOSTS: [&str; 4] = [
+    "sc.baifentu.net",
+    "tiku.baifentu.net",
+    "oss.baifentu.net",
+    "cdn.baifentu.net",
+];
 
 #[derive(serde::Serialize)]
 pub struct AppInfo {
@@ -557,6 +566,14 @@ pub struct InstallUpdateParams {
     url: String,
     filename: Option<String>,
     language: Option<String>,
+}
+
+/// Streamed to the page while the installer is downloaded so the dialog can
+/// show real progress instead of a spinner.
+#[derive(Clone, serde::Serialize)]
+pub struct UpdateProgress {
+    downloaded: u64,
+    total: Option<u64>,
 }
 
 /// The packaged entry host is accepted as well, so the production and test
@@ -605,6 +622,7 @@ async fn fetch_update_package(
     window: &WebviewWindow,
     url: Url,
     filename: &str,
+    on_progress: &tauri::ipc::Channel<UpdateProgress>,
 ) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("bft-update");
     tokio::fs::create_dir_all(&dir)
@@ -637,12 +655,17 @@ async fn fetch_update_package(
         }
     }
     let expected = response.content_length();
+    let _ = on_progress.send(UpdateProgress {
+        downloaded: 0,
+        total: expected,
+    });
 
     let write = async {
         let mut file = tokio::fs::File::create(&target)
             .await
             .map_err(|e| format!("Failed to create the update file: {e}"))?;
         let mut written: u64 = 0;
+        let mut last_report: u64 = 0;
         while let Some(chunk) = response
             .chunk()
             .await
@@ -652,10 +675,22 @@ async fn fetch_update_package(
                 .await
                 .map_err(|e| format!("Failed to write the update file: {e}"))?;
             written += chunk.len() as u64;
+            // Report every 256 KiB: smooth enough for the bar without flooding IPC.
+            if written.saturating_sub(last_report) >= 262_144 {
+                last_report = written;
+                let _ = on_progress.send(UpdateProgress {
+                    downloaded: written,
+                    total: expected,
+                });
+            }
         }
         file.flush()
             .await
             .map_err(|e| format!("Failed to finish the update file: {e}"))?;
+        let _ = on_progress.send(UpdateProgress {
+            downloaded: written,
+            total: expected,
+        });
         Ok::<u64, String>(written)
     }
     .await;
@@ -843,6 +878,7 @@ pub async fn install_update(
     window: WebviewWindow,
     app: AppHandle,
     params: InstallUpdateParams,
+    on_progress: tauri::ipc::Channel<UpdateProgress>,
 ) -> Result<(), String> {
     let url = Url::from_str(&params.url).map_err(|e| format!("Invalid update URL: {e}"))?;
     if !update_host_allowed(&app, &url) {
@@ -874,7 +910,7 @@ pub async fn install_update(
         &get_download_message_with_lang(MessageType::Start, params.language.clone()),
     );
 
-    let package = fetch_update_package(&window, url, &filename)
+    let package = fetch_update_package(&window, url, &filename, &on_progress)
         .await
         .inspect_err(|_| show_toast(&window, &failure_toast()))?;
 
