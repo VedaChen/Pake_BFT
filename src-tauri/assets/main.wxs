@@ -43,7 +43,16 @@
             <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="!(loc.DowngradeErrorMessage)" AllowSameVersionUpgrades="yes" />
         {{/if}}
 
+        <!-- Stop running app before InstallValidate so locked exe does not block overwrite -->
+        <CustomAction
+            Id="CloseRunningApp"
+            Directory="TARGETDIR"
+            Execute="immediate"
+            Return="ignore"
+            ExeCommand="powershell.exe -NoProfile -WindowStyle Hidden -Command &quot;$n = [System.IO.Path]::GetFileNameWithoutExtension('[!Path]'); if ($n) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force }&quot;" />
+
         <InstallExecuteSequence>
+            <Custom Action="CloseRunningApp" Before="InstallValidate">NOT Installed</Custom>
             <RemoveShortcuts>Installed AND NOT UPGRADINGPRODUCTCODE</RemoveShortcuts>
         </InstallExecuteSequence>
 

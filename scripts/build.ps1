@@ -321,6 +321,7 @@ function Invoke-Build {
             '--installer-language', 'zh-CN',
             '--targets', $oneArch,
             '--app-version', $appVersion,
+            '--no-restore-last-url',
             '--inject', $injectPath
         )
         if ($WindowMode.Flags.Count -gt 0) { $pakeArgs += $WindowMode.Flags }

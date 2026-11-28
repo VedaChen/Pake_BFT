@@ -6,12 +6,10 @@ name: 打包百分兔（正式+测试 · Windows+macOS+Linux）
 # 最后一个 job 会把所有产物合并成一个 zip，只需下载一次。
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       app_version:
-        description: "版本号（必须比上一次大，例如 1.1.4）"
+        description: "版本号（必须比上一次大，例如 1.1.54）"
         required: true
       window_mode:
         description: "窗口模式：fullscreen（全屏无按钮）/ window（普通窗口）/ frameless（无标题栏）"
@@ -27,20 +25,20 @@ on:
         required: false
         type: choice
         options:
-          - all
           - windows
+          - all
           - macos
           - linux
-        default: all
+        default: windows
       environment:
         description: "要打哪些环境"
         required: false
         type: choice
         options:
-          - all
           - prod
+          - all
           - test
-        default: all
+        default: prod
       merge_artifact:
         description: "把全部产物合并成一个 zip"
         required: false
@@ -194,6 +192,7 @@ jobs:
           $args += "--width", "1200", "--height", "780"
           $args += "--installer-language", "zh-CN"
           $args += "--app-version", $env:INPUT_APP_VERSION
+          $args += "--no-restore-last-url"
           $args += "--inject", "scripts/inject/quit-app.js,scripts/inject/disable-context-menu.js"
 
           if ($env:INPUT_WINDOW_MODE -eq "fullscreen") { $args += "--fullscreen" }
@@ -238,6 +237,7 @@ jobs:
           ARGS+=("--safe-domain" "$INPUT_SAFE_DOMAIN")
           ARGS+=("--width" "1200" "--height" "780")
           ARGS+=("--app-version" "$INPUT_APP_VERSION")
+          ARGS+=("--no-restore-last-url")
           ARGS+=("--inject" "scripts/inject/quit-app.js,scripts/inject/disable-context-menu.js")
           ARGS+=("--hide-on-close" "false")
 
@@ -296,6 +296,7 @@ jobs:
           ARGS+=("--safe-domain" "$INPUT_SAFE_DOMAIN")
           ARGS+=("--width" "1200" "--height" "780")
           ARGS+=("--app-version" "$INPUT_APP_VERSION")
+          ARGS+=("--no-restore-last-url")
           ARGS+=("--inject" "scripts/inject/quit-app.js,scripts/inject/disable-context-menu.js")
           ARGS+=("--hide-on-close" "false")
 
