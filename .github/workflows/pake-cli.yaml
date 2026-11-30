@@ -225,7 +225,7 @@ jobs:
 
           $msi = "$($env:INPUT_NAME).msi"
           $archSuffix = if ($env:INPUT_ARCH -eq "x64") { "64" } else { $env:INPUT_ARCH }
-          $stamped = "$($env:INPUT_ENV)_windows$archSuffix_v$($env:INPUT_APP_VERSION)_baifentu.msi"
+          $stamped = "$($env:INPUT_ENV)_windows${archSuffix}_v$($env:INPUT_APP_VERSION)_baifentu.msi"
           if (-not (Test-Path $msi)) {
             $found = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter *.msi -ErrorAction SilentlyContinue |
               Sort-Object LastWriteTime -Descending | Select-Object -First 1
