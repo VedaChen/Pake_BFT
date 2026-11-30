@@ -195,6 +195,7 @@ jobs:
           INPUT_URL: ${{ matrix.url }}
           INPUT_NAME: ${{ matrix.name }}
           INPUT_FILE: ${{ matrix.file }}
+          INPUT_ENV: ${{ matrix.key }}
           INPUT_SAFE_DOMAIN: ${{ matrix.domain }}
           INPUT_APP_VERSION: ${{ env.APP_VERSION }}
           INPUT_WINDOW_MODE: ${{ env.WINDOW_MODE }}
@@ -217,7 +218,8 @@ jobs:
           $buildExit = $LASTEXITCODE
 
           $msi = "$($env:INPUT_NAME).msi"
-          $stamped = "$($env:INPUT_FILE)-$($env:INPUT_ARCH)-v$($env:INPUT_APP_VERSION).msi"
+          $archSuffix = if ($env:INPUT_ARCH -eq "x64") { "64" } else { $env:INPUT_ARCH }
+          $stamped = "$($env:INPUT_ENV)_windows$archSuffix.msi"
           if (-not (Test-Path $msi)) {
             $found = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter *.msi -ErrorAction SilentlyContinue |
               Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -241,6 +243,7 @@ jobs:
           INPUT_URL: ${{ matrix.url }}
           INPUT_NAME: ${{ matrix.name }}
           INPUT_FILE: ${{ matrix.file }}
+          INPUT_ENV: ${{ matrix.key }}
           INPUT_SAFE_DOMAIN: ${{ matrix.domain }}
           INPUT_APP_VERSION: ${{ env.APP_VERSION }}
           INPUT_WINDOW_MODE: ${{ env.WINDOW_MODE }}
@@ -265,7 +268,8 @@ jobs:
           build_exit=$?
 
           DMG="$INPUT_NAME.dmg"
-          STAMPED="$INPUT_FILE-$INPUT_ARCH-v$INPUT_APP_VERSION.dmg"
+          if [ "$INPUT_ARCH" == "x64" ]; then ARCH_SUFFIX="64"; else ARCH_SUFFIX="$INPUT_ARCH"; fi
+          STAMPED="${INPUT_ENV}_macos${ARCH_SUFFIX}.dmg"
           if [ ! -f "$DMG" ]; then
             FOUND=$(find src-tauri/target -name '*.dmg' -type f | head -1)
             if [ -n "$FOUND" ]; then cp -f "$FOUND" "$DMG"; fi
@@ -552,8 +556,8 @@ jobs:
         with:
           name: ${{ matrix.label }}
           path: |
-            ${{ matrix.file }}-${{ matrix.arch }}-v${{ env.APP_VERSION }}.msi
-            ${{ matrix.file }}-${{ matrix.arch }}-v${{ env.APP_VERSION }}.dmg
+            *_windows*.msi
+            *_macos*.dmg
             ${{ matrix.file }}-linux-${{ matrix.arch }}-v${{ env.APP_VERSION }}.AppImage
           retention-days: 3
           if-no-files-found: error
