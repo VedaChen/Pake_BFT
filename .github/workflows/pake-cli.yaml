@@ -219,7 +219,7 @@ jobs:
 
           $msi = "$($env:INPUT_NAME).msi"
           $archSuffix = if ($env:INPUT_ARCH -eq "x64") { "64" } else { $env:INPUT_ARCH }
-          $stamped = "$($env:INPUT_ENV)_windows$archSuffix.msi"
+          $stamped = "$($env:INPUT_ENV)_windows$archSuffix_v$($env:INPUT_APP_VERSION)_baifentu.msi"
           if (-not (Test-Path $msi)) {
             $found = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter *.msi -ErrorAction SilentlyContinue |
               Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -269,7 +269,7 @@ jobs:
 
           DMG="$INPUT_NAME.dmg"
           if [ "$INPUT_ARCH" == "x64" ]; then ARCH_SUFFIX="64"; else ARCH_SUFFIX="$INPUT_ARCH"; fi
-          STAMPED="${INPUT_ENV}_macos${ARCH_SUFFIX}.dmg"
+          STAMPED="${INPUT_ENV}_macos${ARCH_SUFFIX}_v${INPUT_APP_VERSION}_baifentu.dmg"
           if [ ! -f "$DMG" ]; then
             FOUND=$(find src-tauri/target -name '*.dmg' -type f | head -1)
             if [ -n "$FOUND" ]; then cp -f "$FOUND" "$DMG"; fi
