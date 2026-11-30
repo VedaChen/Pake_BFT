@@ -97,7 +97,13 @@ jobs:
 
             const envs = [];
             if (environment === "all" || environment === "prod") {
-              envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
+              if (bundleOverride === "auto") {
+                // 正式版同时产出：内嵌 WebView2 的大包 + 不内嵌的精简包
+                envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
+                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false });
+              } else {
+                envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
+              }
             }
             if (environment === "all" || environment === "test") {
               envs.push({ key: "test", name: "百分兔测试", url: "https://tiku.baifentu.net/web_app/#/", domain: "tiku.baifentu.net", bundle: withBundle(false) });
@@ -129,7 +135,7 @@ jobs:
                 arch: entry.arch,
                 target: entry.target,
                 label: env.key + "-" + item.platform + "-" + entry.arch,
-                file: env.key === "prod" ? "baifentu" : "baifentu-test",
+                file: env.key.startsWith("prod") ? "baifentu" : "baifentu-test",
               });
             }
 
