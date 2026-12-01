@@ -282,7 +282,75 @@ fn apply_linux_webkit_runtime_flags() {
     }
 }
 
+/// Windows 7 and older cannot run the bundled WebView2 (Chromium-based), so the
+/// app would only show a blank shell. Warn before any Tauri initialization.
+#[cfg(windows)]
+fn ensure_supported_windows_version() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+    // 10.0 is the first release where Microsoft supports the WebView2 Runtime
+    // and its Evergreen update channel.
+    if windows_version() >= 10 {
+        return;
+    }
+
+    let text: Vec<u16> = "当前系统为 Windows 7 或更早版本，暂不支持运行本应用。\n请升级到 Windows 10 及以上系统后重试。"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let title: Vec<u16> = "暂不支持该版本"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: both buffers are NUL-terminated and outlive the call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+    std::process::exit(1);
+}
+
+#[cfg(windows)]
+fn windows_version() -> u32 {
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+
+    // GetVersionEx reports 6.2 without an OS compatibility manifest; the
+    // native ntdll call always returns the real version.
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    type RtlGetVersionFn = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+    unsafe {
+        let ntdll: Vec<u16> = "ntdll.dll"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let module = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(ntdll.as_ptr());
+        if module.is_null() {
+            return 10;
+        }
+        let Some(proc) = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+            module,
+            c"RtlGetVersion".as_ptr().cast(),
+        ) else {
+            return 10;
+        };
+        let rtl_get_version: RtlGetVersionFn = std::mem::transmute(proc);
+        if rtl_get_version(&mut info) != 0 {
+            return 10;
+        }
+    }
+    info.dwMajorVersion
+}
+
 pub fn run_app() {
+    #[cfg(windows)]
+    ensure_supported_windows_version();
+
     #[cfg(target_os = "linux")]
     {
         apply_linux_gdk_backend();

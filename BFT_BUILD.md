@@ -239,8 +239,21 @@ Windows Installer 按文件版本判断是否替换。装过 `1.0.0` 后，再�
 
 排查方法：控制面板/应用列表里看版本号；版本号没变 = 没替换。想彻底干净就先卸载再装。
 
-> 本地 `scripts/build.ps1` 会自动处理：每次打包把版本号最后一位 +1，记录在 `output\version.txt`（git 忽略）。
-> CI 是手动传 `app_version`，需要人工保证递增。
+### 5.2.1 版本号的唯一准绳：线上 `latest.json`（本地 / CI 共用）
+
+历史问题：本地 `output\version.txt` 与 CI 手动填的 `app_version` 各算各的，CI 到了 1.1.9，本地还从 1.1.1 往后加，打出的 1.1.2 传到生产后**装不上、也不提示更新**（MSI 判定为同版本以下，桌面端比对 `latest.json` 认为已是最新）。
+
+现在两边都以上线清单为准：
+
+| 环节 | 规则 |
+| :---- | :---- |
+| 本地 `scripts/build.ps1` | 打包前读 `https://sc.baifentu.net/web_app/download/latest.json`（测试环境读 `tiku` 域名），本次版本至少比它大 1，且不高于 `output\version.txt` / `output\version-ledger.json` 里记录过的版本，否则拒绝打包 |
+| CI `pake-cli.yaml` 的 `prepare` | 第一个 step 拉同一份清单，`app_version` 不高于线上就 `::error::` 失败，不进入构建 |
+| 记录文件 | `output\version.txt`（本地通用，git 忽略）+ `output\version-ledger.json`（按 prod / test 记录最后一个已出包版本），都在 `output\` 下，不提交 |
+
+清单拉不到时本地只提示不拦截（离线也能打自测包），CI 只 `::warning::` 继续；但**永远不要在拉不到清单的情况下把包传生产**。
+
+发布顺序仍是 §4.2.4：先传包，最后改 `latest.json`。
 
 ### 5.3 `--maximize` 在 Windows 上会变成极小窗口
 

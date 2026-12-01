@@ -79,6 +79,59 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.value }}
     steps:
+      - name: Verify app_version is newer than the published release
+        shell: bash
+        env:
+          INPUT_APP_VERSION: ${{ env.APP_VERSION }}
+          ENVIRONMENT: ${{ inputs.environment || 'all' }}
+        run: |
+          # Local builds and CI share the same download manifest, so the
+          # published version is the only authority. A lower version here would
+          # install nothing (MSI skips same/lower file versions) and the desktop
+          # updater would treat the package as already up to date.
+          urls=()
+          if [ "$ENVIRONMENT" = "all" ] || [ "$ENVIRONMENT" = "prod" ]; then
+            urls+=("https://sc.baifentu.net/web_app/download/latest.json")
+          fi
+          if [ "$ENVIRONMENT" = "all" ] || [ "$ENVIRONMENT" = "test" ]; then
+            urls+=("https://tiku.baifentu.net/web_app/download/latest.json")
+          fi
+
+          fail=0
+          for url in "${urls[@]}"; do
+            if ! body=$(curl -fsS --max-time 20 "$url"); then
+              echo "::warning::Could not read $url; skipping the version gate for it."
+              continue
+            fi
+            remote=$(printf '%s' "$body" | node -e '
+              let raw = "";
+              process.stdin.on("data", (chunk) => (raw += chunk));
+              process.stdin.on("end", () => {
+                const manifest = JSON.parse(raw);
+                const versions = Object.values(manifest)
+                  .map((entry) => String(entry && entry.version || ""))
+                  .filter((value) => /^\d+(\.\d+){0,2}$/.test(value));
+                versions.sort((a, b) => {
+                  const pad = (v) => v.split(".").concat(["0", "0"]).slice(0, 3).map(Number);
+                  const [ax, ay, az] = pad(a);
+                  const [bx, by, bz] = pad(b);
+                  return ax - bx || ay - by || az - bz;
+                });
+                process.stdout.write(versions.at(-1) || "");
+              });
+            ')
+            if [ -z "$remote" ]; then
+              echo "::warning::$url has no usable version entry."
+              continue
+            fi
+            echo "$url published version: $remote"
+            highest=$(printf '%s\n%s\n' "$remote" "$INPUT_APP_VERSION" | sort -V | tail -1)
+            if [ "$highest" != "$INPUT_APP_VERSION" ] || [ "$remote" = "$INPUT_APP_VERSION" ]; then
+              echo "::error::app_version $INPUT_APP_VERSION is not newer than the published $remote ($url). Pick a higher version."
+              fail=1
+            fi
+          done
+          exit $fail
       - name: Build matrix
         id: matrix
         shell: bash

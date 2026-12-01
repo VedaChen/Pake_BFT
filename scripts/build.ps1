@@ -20,6 +20,8 @@ Push-Location $repoRoot
 
 $script:OutputDir = Join-Path $repoRoot 'output'
 $script:VersionFile = Join-Path $script:OutputDir 'version.txt'
+$script:VersionLedger = Join-Path $script:OutputDir 'version-ledger.json'
+$script:RemoteVersion = $null
 $script:SessionVersion = $null
 
 $environments = [ordered]@{
@@ -31,6 +33,7 @@ $environments = [ordered]@{
         SafeDomain = 'sc.baifentu.net'
         Bundle     = $true
         PackageDir = '正式'
+        Artifact   = 'prod'
     }
     '2' = @{
         Key        = 'test'
@@ -40,6 +43,7 @@ $environments = [ordered]@{
         SafeDomain = 'tiku.baifentu.net'
         Bundle     = $false
         PackageDir = '测试'
+        Artifact   = 'test'
     }
 }
 
@@ -64,7 +68,104 @@ $windowModes = [ordered]@{
     }
 }
 
+function Compare-PackageVersion {
+    param([string]$Left, [string]$Right)
+
+    # MSI compares numeric fields only; 1.1.10 == 1.1.1 would silently not
+    # replace an installed exe, so normalise to 4 padded numbers.
+    $lp = @($Left.Split('.'))
+    $rp = @($Right.Split('.'))
+    for ($i = 0; $i -lt 4; $i++) {
+        $l = 0; $r = 0
+        if ($i -lt $lp.Count) { [void][int]::TryParse($lp[$i], [ref]$l) }
+        if ($i -lt $rp.Count) { [void][int]::TryParse($rp[$i], [ref]$r) }
+        if ($l -ne $r) { return [math]::Sign($l - $r) }
+    }
+    return 0
+}
+
+function Get-RemotePublishedVersion {
+    param($Environment)
+
+    # Single source of truth shared with the desktop updater: whatever the
+    # newest package on the download server is, local builds must stay above.
+    # The app URL carries a `#/` hash route; anything appended after it is
+    # dropped as a fragment, so strip the fragment before adding the path.
+    $base = ($Environment.Url -split '#')[0].TrimEnd('/')
+    $manifestUrl = $base + '/download/latest.json'
+    try {
+        $manifest = Invoke-RestMethod -Uri $manifestUrl -TimeoutSec 10 -Headers @{ 'Cache-Control' = 'no-cache' }
+    }
+    catch {
+        Write-Host ('  ！拿不到线上版本清单：{0}' -f $manifestUrl) -ForegroundColor Yellow
+        Write-Host '    本地版本号可能低于线上，安装时会被判定为「已是最新」。' -ForegroundColor Yellow
+        return $null
+    }
+
+    $highest = $null
+    foreach ($entry in $manifest.PSObject.Properties) {
+        $value = $entry.Value
+        if (-not $value -or -not $value.version) { continue }
+        if ($value.version -isnot [string]) { continue }
+        if ($null -eq $highest -or (Compare-PackageVersion $value.version $highest) -gt 0) {
+            $highest = [string]$value.version
+        }
+    }
+    if ($highest -and $highest -notmatch '^[0-9]+(\.[0-9]+){0,2}$') {
+        Write-Host ('  ！线上版本号格式异常：{0}' -f $highest) -ForegroundColor Yellow
+        return $null
+    }
+    return $highest
+}
+
+function Read-VersionLedger {
+    if (-not (Test-Path -LiteralPath $script:VersionLedger)) { return @{} }
+    try {
+        $data = Get-Content -LiteralPath $script:VersionLedger -Raw | ConvertFrom-Json
+        $table = @{}
+        foreach ($property in $data.PSObject.Properties) { $table[$property.Name] = [string]$property.Value }
+        return $table
+    }
+    catch {
+        Write-Host ('  ！版本记录文件损坏，按空记录处理：{0}' -f $script:VersionLedger) -ForegroundColor Yellow
+        return @{}
+    }
+}
+
+function Save-VersionLedger {
+    param([hashtable]$Table)
+
+    New-Item -ItemType Directory -Force -Path $script:OutputDir | Out-Null
+    ($Table | ConvertTo-Json) | Set-Content -LiteralPath $script:VersionLedger -Encoding UTF8
+}
+
+function Get-NextVersionAbove {
+    param([string]$Base)
+
+    $parts = @($Base.Split('.'))
+    while ($parts.Count -lt 3) { $parts += '0' }
+    $last = 0
+    [void][int]::TryParse($parts[2], [ref]$last)
+    $parts[2] = [string]($last + 1)
+    return ($parts -join '.')
+}
+
+function Test-VersionNotBelow {
+    param([string]$Candidate, [string]$Gateway, [string]$Source)
+
+    if (-not $Gateway) { return $true }
+    if ((Compare-PackageVersion $Candidate $Gateway) -gt 0) { return $true }
+
+    Write-Host ''
+    Write-Host ('  版本号冲突：本次 {0} 不高于 {1}（{2}）' -f $Candidate, $Gateway, $Source) -ForegroundColor Red
+    Write-Host '  同版本或更低版本的 MSI 不会替换用户已装的程序，且线上会自动更新判定为「已是最新」。' -ForegroundColor Red
+    Write-Host '  请换一个更大的版本号后重试。' -ForegroundColor Red
+    return $false
+}
+
 function Get-SessionVersion {
+    param([string]$MinVersion = $null, [string]$MinSource = '')
+
     if ($null -ne $script:SessionVersion) { return $script:SessionVersion }
 
     $previous = '1.1.0'
@@ -74,30 +175,47 @@ function Get-SessionVersion {
         if ($saved -match '^[0-9]+(\.[0-9]+){0,2}$') { $previous = $saved }
     }
 
-    $parts = @($previous.Split('.'))
-    while ($parts.Count -lt 3) { $parts += '0' }
-    $last = 0
-    [void][int]::TryParse($parts[2], [ref]$last)
-    $parts[2] = [string]($last + 1)
+    $next = Get-NextVersionAbove $previous
+
+    $ledger = Read-VersionLedger
+    foreach ($key in $ledger.Keys) {
+        if ((Compare-PackageVersion $ledger[$key] $previous) -gt 0) { $previous = $ledger[$key] }
+        if ((Compare-PackageVersion (Get-NextVersionAbove $ledger[$key]) $next) -gt 0) {
+            $next = Get-NextVersionAbove $ledger[$key]
+        }
+    }
+
+    if ($MinVersion -and (Compare-PackageVersion $MinVersion $previous) -gt 0) { $previous = $MinVersion }
+    if ($MinVersion -and (Compare-PackageVersion (Get-NextVersionAbove $MinVersion) $next) -gt 0) {
+        $next = Get-NextVersionAbove $MinVersion
+    }
 
     $script:SessionVersion = [pscustomobject]@{
         Previous = $previous
-        Next     = ($parts -join '.')
+        Next     = $next
     }
+    if ($MinSource) { Write-Host ('  线上最新 {0}（{1}），本次自动改用 {2}' -f $MinVersion, $MinSource, $next) -ForegroundColor DarkGray }
     return $script:SessionVersion
 }
 
 function Save-SessionVersion {
+    param([ValidateSet('prod', 'test')]$EnvironmentKey = 'prod')
+
     $version = Get-SessionVersion
     New-Item -ItemType Directory -Force -Path $script:OutputDir | Out-Null
     Set-Content -LiteralPath $script:VersionFile -Value $version.Next -Encoding ASCII
+    $ledger = Read-VersionLedger
+    $ledger[$EnvironmentKey] = $version.Next
+    Save-VersionLedger -Table $ledger
 }
 
 function Remove-OldArtifacts {
-    param([string]$Directory, [string]$ProductName, [string]$KeepPath)
+    param([string]$Directory, [string]$ArtifactKey, [string]$KeepPath)
 
     $extension = [System.IO.Path]::GetExtension($KeepPath)
-    $pattern = '{0}-*-v*{1}' -f $ProductName, $extension
+    # Only this artifact key's own packages are old builds; prod and prod_slim
+    # share a folder and must not delete each other.
+    $pattern = '{0}_windows*-v*{1}' -f $ArtifactKey, $extension
     Get-ChildItem -Path $Directory -Filter $pattern -File -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -ne $KeepPath } |
         ForEach-Object {
@@ -228,7 +346,10 @@ function Invoke-Build {
     $width = '1200'
     $height = '780'
 
-    $version = Get-SessionVersion
+    Write-Host ''
+    Write-Host ('  读取线上版本清单（{0}）...' -f $Environment.Label) -ForegroundColor DarkGray
+    $script:RemoteVersion = Get-RemotePublishedVersion -Environment $Environment
+    $version = Get-SessionVersion -MinVersion $script:RemoteVersion -MinSource ($Environment.Label + ' latest.json')
     $appVersion = $version.Next
 
     Write-Host ''
@@ -236,7 +357,10 @@ function Invoke-Build {
     Write-Host ('    地址     : {0}' -f $Environment.Url)
     Write-Host ('    域锁定   : {0}' -f $Environment.SafeDomain)
     Write-Host ('    窗口     : {0}' -f $WindowMode.Label)
-    Write-Host ('    版本     : {0}（自动 +1，上次 {1}）' -f $appVersion, $version.Previous)
+    Write-Host ('    版本     : {0}（上次 {1}）' -f $appVersion, $version.Previous)
+    if ($script:RemoteVersion) {
+        Write-Host ('    线上最新 : {0}' -f $script:RemoteVersion)
+    }
     if ($Environment.Bundle) {
         Write-Host '    WebView2 : 内嵌离线安装包（安装包约 140MB）'
     }
@@ -247,6 +371,11 @@ function Invoke-Build {
 
     $confirm = Read-Host '  开始打包？[Y/n]'
     if ($confirm -eq 'n' -or $confirm -eq 'N') { return }
+
+    if (-not (Test-VersionNotBelow -Candidate $appVersion -Gateway $script:RemoteVersion -Source '线上 latest.json')) {
+        Pause-Menu
+        return
+    }
 
     if (-not (Test-Prerequisites)) {
         Pause-Menu
@@ -352,11 +481,19 @@ function Invoke-Build {
             Write-Warning ('pake 退出码 {0}，但已取回安装包。' -f $pakeExit)
         }
 
-        $finalPath = Join-Path $outputDir ('{0}-{1}-v{2}.msi' -f $Environment.Name, $oneArch, $appVersion)
+        # Same name CI produces and the download server serves, so a local build
+        # can be uploaded as-is. CI never runs a bundle_webview=false prod build
+        # through the normal path, but when it does (prod_slim) the `slim` infix
+        # keeps the two packages from colliding.
+        $archSuffix = if ($oneArch -eq 'x64') { '64' } else { $oneArch }
+        $artifactKey = $Environment.Artifact
+        if ($Environment.Key -eq 'prod' -and -not $Environment.Bundle) { $artifactKey = 'prod_slim' }
+        $finalName = '{0}_windows{1}_v{2}_baifentu.msi' -f $artifactKey, $archSuffix, $appVersion
+        $finalPath = Join-Path $outputDir $finalName
         Move-Item -LiteralPath $rootMsi -Destination $finalPath -Force
-        $sizeMb = [math]::Round((Get-Item -LiteralPath $finalPath).Length / 1MB, 2)
-        Remove-OldArtifacts -Directory $outputDir -ProductName $Environment.Name -KeepPath $finalPath
+        Remove-OldArtifacts -Directory $outputDir -ArtifactKey $artifactKey -KeepPath $finalPath
 
+        $sizeMb = [math]::Round((Get-Item -LiteralPath $finalPath).Length / 1MB, 2)
         $built += New-Object psobject -Property ([ordered]@{
             '架构'     = $oneArch
             '大小(MB)' = $sizeMb
@@ -366,7 +503,7 @@ function Invoke-Build {
 
     Write-Host ''
     if ($built.Count -gt 0) {
-        Save-SessionVersion
+        Save-SessionVersion -EnvironmentKey $Environment.Key
         Write-Host ('打包完成（版本 {0}）：' -f $appVersion) -ForegroundColor Green
         $built | Format-Table -AutoSize
         Write-Host ('输出目录：{0}' -f $outputDir) -ForegroundColor Green
