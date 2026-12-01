@@ -100,7 +100,10 @@ jobs:
               if (bundleOverride === "auto") {
                 // 正式版同时产出：内嵌 WebView2 的大包 + 不内嵌的精简包
                 envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
-                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false });
+                // The slim variant only drops the embedded WebView2 payload, which exists on
+                // Windows only. On macOS/Linux it would just repeat prod with an identical
+                // file name, so keep it Windows-only to save matrix jobs.
+                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false, windowsOnly: true });
               } else {
                 envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
               }
@@ -116,9 +119,13 @@ jobs:
               arches: [{ arch: "x64", target: "x64" }, { arch: "arm64", target: "arm64" }],
             });
             if (platform === "all" || platform === "macos") osList.push({
-              os: "macos-latest",
+              // macOS hosted capacity is tight: arm64 and x64 live in separate runner pools
+              // so one run does not queue every macOS job against a single pool.
               platform: "macos",
-              arches: [{ arch: "arm64", target: "arm64" }, { arch: "x64", target: "x64" }],
+              arches: [
+                { arch: "arm64", target: "arm64", os: "macos-latest" },
+                { arch: "x64", target: "x64", os: "macos-15-intel" },
+              ],
             });
             if (platform === "all" || platform === "linux") osList.push({
               os: "ubuntu-24.04",
@@ -128,9 +135,10 @@ jobs:
 
             const include = [];
             for (const env of envs) for (const item of osList) for (const entry of item.arches) {
+              if (env.windowsOnly && item.platform !== "windows") continue;
               include.push({
                 ...env,
-                os: item.os,
+                os: entry.os || item.os,
                 platform: item.platform,
                 arch: entry.arch,
                 target: entry.target,
@@ -167,26 +175,24 @@ jobs:
 
       # Windows arm64 由 x64 runner 交叉编译
       - name: Add aarch64 Rust target
-        if: matrix.os == 'windows-latest' && matrix.arch == 'arm64'
+        if: matrix.platform == 'windows' && matrix.arch == 'arm64'
         shell: bash
         run: rustup target add aarch64-pc-windows-msvc
 
       # 正式版：Windows 内嵌离线 WebView2；macOS/Linux 塞占位资源撑体积
       - name: Configure bundle size
         shell: bash
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET_BUNDLE: ${{ matrix.bundle }}
         run: |
-          case "${{ matrix.os }}" in
-            windows-latest)
-              node scripts/ci/configure-bundle.mjs windows "${{ matrix.bundle }}"
+          case "$TARGET_PLATFORM" in
+            windows)
+              node scripts/ci/configure-bundle.mjs windows "$TARGET_BUNDLE"
               ;;
-            macos-latest|ubuntu-24.04)
-              if [ "${{ matrix.os }}" == "ubuntu-24.04" ]; then
-                PLATFORM=linux
-              else
-                PLATFORM=macos
-              fi
-              node scripts/ci/configure-bundle.mjs "$PLATFORM" "${{ matrix.bundle }}"
-              if [ "${{ matrix.bundle }}" == "true" ]; then
+            macos|linux)
+              node scripts/ci/configure-bundle.mjs "$TARGET_PLATFORM" "$TARGET_BUNDLE"
+              if [ "$TARGET_BUNDLE" == "true" ]; then
                 curl -sSL -o src-tauri/webview2-runtime.cab \
                   "https://api.nuget.org/v3-flatcontainer/webview2.runtime.x64/156.0.4314.42/webview2.runtime.x64.156.0.4314.42.nupkg"
                 ls -lh src-tauri/webview2-runtime.cab
@@ -195,7 +201,7 @@ jobs:
           esac
 
       - name: Build app (Windows)
-        if: matrix.os == 'windows-latest'
+        if: matrix.platform == 'windows'
         shell: pwsh
         env:
           INPUT_URL: ${{ matrix.url }}
@@ -243,7 +249,7 @@ jobs:
           git checkout -- src-tauri/Cargo.lock
 
       - name: Build app (macOS)
-        if: matrix.os == 'macos-latest'
+        if: matrix.platform == 'macos'
         shell: bash
         env:
           INPUT_URL: ${{ matrix.url }}
