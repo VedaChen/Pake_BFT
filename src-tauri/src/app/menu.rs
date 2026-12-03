@@ -1,16 +1,20 @@
 // Menu functionality is only used on macOS; the module is gated in app/mod.rs.
-use crate::app::navigation::{history_step, reload_window};
-use crate::app::window::{open_additional_window_safe, MultiWindowState};
+use crate::app::navigation::{history_step, navigate_home, reload_window};
+use crate::app::window::open_additional_window_safe;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 use tauri_plugin_opener::OpenerExt;
 
+/// Menu ids of the Extensions menu start with this; the rest is the folder name.
+const EXTENSION_ITEM_PREFIX: &str = "extension_settings:";
+
 pub fn set_app_menu(
     app: &AppHandle<Wry>,
     allow_multi_window: bool,
     enable_find: bool,
+    extensions: &[crate::app::extensions::Installed],
 ) -> tauri::Result<()> {
     let pake_version = env!("CARGO_PKG_VERSION");
     let pake_menu_item_title = format!("Built with Pake V{}", pake_version);
@@ -25,10 +29,14 @@ pub fn set_app_menu(
             &edit_menu(app, enable_find)?,
             &view_menu(app)?,
             &navigation_menu(app)?,
-            &window_submenu,
-            &help_menu(app, &pake_menu_item_title)?,
         ],
     )?;
+    // Only an app with an extension that has settings to show gets the menu.
+    if extensions.iter().any(|extension| extension.page.is_some()) {
+        menu.append(&extensions_menu(app, extensions)?)?;
+    }
+    menu.append(&window_submenu)?;
+    menu.append(&help_menu(app, &pake_menu_item_title)?)?;
 
     app.set_menu(menu)?;
 
@@ -203,6 +211,27 @@ fn navigation_menu(app: &AppHandle<Wry>) -> tauri::Result<Submenu<Wry>> {
     Ok(navigation_menu)
 }
 
+/// One item per extension, opening the page where its settings are.
+fn extensions_menu(
+    app: &AppHandle<Wry>,
+    extensions: &[crate::app::extensions::Installed],
+) -> tauri::Result<Submenu<Wry>> {
+    let menu = Submenu::new(app, "Extensions", true)?;
+    for extension in extensions
+        .iter()
+        .filter(|extension| extension.page.is_some())
+    {
+        menu.append(&MenuItem::with_id(
+            app,
+            format!("{EXTENSION_ITEM_PREFIX}{}", extension.id),
+            &extension.name,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    Ok(menu)
+}
+
 fn window_menu(app: &AppHandle<Wry>) -> tauri::Result<Submenu<Wry>> {
     let window_menu = Submenu::new(app, "Window", true)?;
     window_menu.append(&PredefinedMenuItem::minimize(app, None)?)?;
@@ -227,27 +256,6 @@ fn help_menu(app: &AppHandle<Wry>, title: &str) -> tauri::Result<Submenu<Wry>> {
     Ok(help_menu)
 }
 
-// Resolve the app's real home URL from its window config. Split out from
-// `home_url` so the mapping can be unit-tested without an AppHandle.
-fn resolve_home_url(url_type: &str, url: &str) -> Option<tauri::Url> {
-    match url_type {
-        // A web app's configured url is already absolute.
-        "web" => tauri::Url::parse(url).ok(),
-        // A local-file app's url is only a basename; Tauri serves bundled assets
-        // from tauri://localhost on macOS (this menu is macOS-only). Resolving it
-        // against the currently loaded remote origin (as the old eval path did)
-        // would point at the wrong server.
-        "local" => tauri::Url::parse(&format!("tauri://localhost/{url}")).ok(),
-        _ => None,
-    }
-}
-
-fn home_url(app: &AppHandle) -> Option<tauri::Url> {
-    let state = app.try_state::<MultiWindowState>()?;
-    let window_config = state.pake_config.windows.first()?;
-    resolve_home_url(&window_config.url_type, &window_config.url)
-}
-
 fn focused_webview_window(app_handle: &AppHandle) -> Option<WebviewWindow> {
     let windows = app_handle.webview_windows();
     windows
@@ -270,6 +278,10 @@ fn copy_text_to_pasteboard(text: &str) {
 }
 
 pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
+    if let Some(extension) = id.strip_prefix(EXTENSION_ITEM_PREFIX) {
+        crate::app::extensions::open_page(extension);
+        return;
+    }
     match id {
         "new_window" => {
             open_additional_window_safe(app_handle);
@@ -325,21 +337,14 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
                 // Native navigation works even from a blank error page (where
                 // eval cannot run) and resolves local-file apps to the correct
                 // bundled asset instead of a path on the current origin.
-                match home_url(app_handle) {
-                    Some(url) => {
-                        let _ = window.navigate(url);
-                    }
-                    None => {
-                        let _ = window.eval("window.location.href = window.pakeConfig.url");
-                    }
-                }
+                navigate_home(&window);
             }
         }
         "copy_url" => {
             if let Some(window) = focused_webview_window(app_handle) {
                 // Prefer the native webview URL so copy still works on error
                 // pages that have no document.location / clipboard API.
-                if let Ok(url) = window.url() {
+                if let Some(url) = crate::app::window::page_url(&window) {
                     copy_text_to_pasteboard(url.as_str());
                 }
             }
@@ -378,33 +383,5 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
             }
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resolve_home_url;
-
-    #[test]
-    fn web_url_passes_through_unchanged() {
-        assert_eq!(
-            resolve_home_url("web", "https://github.com").map(|u| u.to_string()),
-            Some("https://github.com/".to_string())
-        );
-    }
-
-    #[test]
-    fn local_basename_resolves_to_bundled_asset_url() {
-        // The fix: a local app's basename must become the bundled asset URL,
-        // not a path resolved against whatever origin is currently loaded.
-        assert_eq!(
-            resolve_home_url("local", "launcher.html").map(|u| u.to_string()),
-            Some("tauri://localhost/launcher.html".to_string())
-        );
-    }
-
-    #[test]
-    fn unknown_url_type_is_none() {
-        assert!(resolve_home_url("bogus", "whatever").is_none());
     }
 }

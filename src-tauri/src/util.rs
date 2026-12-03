@@ -117,10 +117,25 @@ fn apply_runtime_override(
             .to_string_lossy()
             .into_owned();
     }
+    pake_config.runtime_extensions = runtime_extensions(dir);
     pake_config.runtime_app = true;
     tauri_config.identifier = app.identifier;
     tauri_config.product_name = Some(app.product_name);
     Ok((pake_config, tauri_config))
+}
+
+/// `pake-runtime/extensions` when at least one folder in it has a manifest.
+/// Linux has no browser extensions in WebKitGTK, so it never reports one.
+fn runtime_extensions(dir: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return None;
+    }
+    let directory = dir.join("extensions");
+    std::fs::read_dir(&directory)
+        .ok()?
+        .filter_map(Result::ok)
+        .any(|entry| entry.path().join("manifest.json").is_file())
+        .then_some(directory)
 }
 
 /// Same rule as the CLI's --identifier check, capped at the 128 characters an
@@ -206,6 +221,55 @@ pub fn write_last_url(path: &Path, url: &tauri::Url) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The title bar color last painted on macOS, stored as `r,g,b`, so the next
+/// launch opens in it instead of flashing the default bar first.
+#[cfg(any(target_os = "macos", test))]
+pub fn parse_title_bar_color(value: &str) -> Option<(u8, u8, u8)> {
+    let mut parts = value
+        .trim()
+        .split(',')
+        .map(|part| part.trim().parse::<u8>());
+    let color = (
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    );
+    parts.next().is_none().then_some(color)
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn read_title_bar_color(path: &Path) -> Option<(u8, u8, u8)> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|value| parse_title_bar_color(&value))
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn write_title_bar_color(path: &Path, (red, green, blue): (u8, u8, u8)) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, format!("{red},{green},{blue}"))
+}
+
+/// Fits a configured window into the monitor's work area, leaving room for
+/// the title bar, so a tall preset never opens past the bottom of the screen.
+/// All values share one unit: logical points on macOS and Linux, physical
+/// pixels on Windows, where the config size is read as physical.
+pub fn fit_to_work_area(
+    width: f64,
+    height: f64,
+    area: Option<(f64, f64)>,
+    chrome: f64,
+) -> (f64, f64) {
+    match area {
+        Some((area_width, area_height)) if area_width > 0.0 && area_height > chrome => {
+            (width.min(area_width), height.min(area_height - chrome))
+        }
+        _ => (width, height),
+    }
+}
+
 /// Both native and IPC downloads use the trusted, packaged configuration.
 pub fn get_download_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let state = app
@@ -262,9 +326,41 @@ pub fn show_toast(window: &WebviewWindow, message: &str) {
     }
 }
 
+/// The file the last finished download wrote, so its toast can show it in the file manager.
+/// The page only asks for "the last download"; it never names a path itself.
+#[derive(Default)]
+pub struct LastDownload(pub std::sync::Mutex<Option<PathBuf>>);
+
+/// The success toast for a download that knows where its file went: a click on it shows the
+/// file in the file manager. Without a known path it is the plain success toast.
+pub fn show_download_finished(
+    window: &WebviewWindow,
+    path: Option<PathBuf>,
+    language: Option<String>,
+) {
+    let Some(path) = path else {
+        show_toast(
+            window,
+            &get_download_message_with_lang(MessageType::Success, language),
+        );
+        return;
+    };
+    if let Some(last) = window.app_handle().try_state::<LastDownload>() {
+        if let Ok(mut slot) = last.0.lock() {
+            *slot = Some(path);
+        }
+    }
+    let message = get_download_message_with_lang(MessageType::SuccessReveal, language);
+    let script = format!(r#"pakeToast("{message}", "reveal_download");"#);
+    if let Err(error) = window.eval(&script) {
+        eprintln!("[Pake] Failed to show toast: {error}");
+    }
+}
+
 pub enum MessageType {
     Start,
     Success,
+    SuccessReveal,
     Failure,
     DirectoryFailure,
 }
@@ -308,6 +404,7 @@ pub fn get_download_message_with_lang(
         match message_type {
             MessageType::Start => chinese_start_message,
             MessageType::Success => chinese_success_message,
+            MessageType::SuccessReveal => "下载成功，点击在文件夹中显示~",
             MessageType::Failure => chinese_failure_message,
             MessageType::DirectoryFailure => "无法保存到下载目录~",
         }
@@ -315,6 +412,7 @@ pub fn get_download_message_with_lang(
         match message_type {
             MessageType::Start => default_start_message,
             MessageType::Success => default_success_message,
+            MessageType::SuccessReveal => "Download successful, click to show in folder~",
             MessageType::Failure => default_failure_message,
             MessageType::DirectoryFailure => "Cannot save to the download directory~",
         }
@@ -459,6 +557,13 @@ pub fn check_file_or_append(file_path: &str) -> String {
     new_path.to_string_lossy().into_owned()
 }
 
+/// Whether a window enters full screen as it is shown: only when the app is set to
+/// start in full screen, only on the window's first show, and not when it already is.
+#[cfg(any(target_os = "macos", test))]
+pub fn enters_fullscreen_on_show(configured: bool, first_show: bool, fullscreen_now: bool) -> bool {
+    configured && first_show && !fullscreen_now
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,6 +589,51 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         dir.push(name);
         dir
+    }
+
+    #[test]
+    fn title_bar_color_round_trips_and_rejects_anything_else() {
+        let path = temp_path("state/title-bar-color.txt");
+        assert_eq!(read_title_bar_color(&path), None);
+        write_title_bar_color(&path, (17, 24, 39)).unwrap();
+        assert_eq!(read_title_bar_color(&path), Some((17, 24, 39)));
+        assert_eq!(parse_title_bar_color(" 255, 0 ,8\n"), Some((255, 0, 8)));
+        for value in ["", "1,2", "1,2,3,4", "256,0,0", "-1,0,0", "a,b,c", "1,,3"] {
+            assert_eq!(parse_title_bar_color(value), None, "{value:?}");
+        }
+        fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_window_enters_configured_full_screen_only_on_its_first_show() {
+        assert!(enters_fullscreen_on_show(true, true, false));
+        // Hidden and shown again after the user left full screen: stays out.
+        assert!(!enters_fullscreen_on_show(true, false, false));
+        // Restored full screen by the window state plugin: nothing to do.
+        assert!(!enters_fullscreen_on_show(true, true, true));
+        assert!(!enters_fullscreen_on_show(false, true, false));
+    }
+
+    #[test]
+    fn a_window_taller_than_the_work_area_fits_inside_it() {
+        // The tablet preset on a 1440x900 MacBook Air with the Dock shown.
+        assert_eq!(
+            fit_to_work_area(820.0, 1180.0, Some((1440.0, 875.0)), 32.0),
+            (820.0, 843.0)
+        );
+        assert_eq!(
+            fit_to_work_area(1200.0, 780.0, Some((1440.0, 875.0)), 32.0),
+            (1200.0, 780.0)
+        );
+        assert_eq!(
+            fit_to_work_area(3000.0, 780.0, Some((1440.0, 875.0)), 32.0),
+            (1440.0, 780.0)
+        );
+        assert_eq!(fit_to_work_area(820.0, 1180.0, None, 32.0), (820.0, 1180.0));
+        assert_eq!(
+            fit_to_work_area(820.0, 1180.0, Some((0.0, 0.0)), 32.0),
+            (820.0, 1180.0)
+        );
     }
 
     #[test]
@@ -832,6 +982,20 @@ mod tests {
         let (pake, _) = apply_runtime_override(pake, tauri, Some(&dir)).unwrap();
         assert_eq!(PathBuf::from(&pake.system_tray_path), absolute);
         assert!(pake.runtime_custom_js.is_none());
+        // No extensions folder, or one without a manifest in it, changes nothing.
+        assert!(pake.runtime_extensions.is_none());
+        fs::create_dir_all(dir.join("extensions/empty")).unwrap();
+        assert!(runtime_extensions(&dir).is_none());
+
+        fs::create_dir_all(dir.join("extensions/dark-reader")).unwrap();
+        fs::write(dir.join("extensions/dark-reader/manifest.json"), "{}").unwrap();
+        let (pake, tauri) = compiled_configs();
+        let (pake, _) = apply_runtime_override(pake, tauri, Some(&dir)).unwrap();
+        if cfg!(target_os = "linux") {
+            assert!(pake.runtime_extensions.is_none());
+        } else {
+            assert_eq!(pake.runtime_extensions, Some(dir.join("extensions")));
+        }
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
@@ -915,5 +1079,29 @@ mod tests {
         ] {
             assert!(!is_valid_identifier(id), "{id}");
         }
+    }
+
+    #[test]
+    fn macos_keeps_webkits_own_fullscreen_instead_of_the_polyfill() {
+        // Under the polyfill YouTube's button made the window full screen and
+        // left the video a small box. The script must read the engine's answer
+        // and leave before it marks itself installed or replaces anything. It
+        // is read here, not in window.rs, which a source test holds to naming
+        // the script once, where it is injected.
+        let script = include_str!("inject/fullscreen.js").replace("\r\n", "\n");
+        let asks = script
+            .find("function engineHasFullscreen() {")
+            .expect("the script asks the engine first");
+        let mac_only = script[asks..]
+            .find("if (!/^Mac/.test(navigator.platform || \"\")) return false;")
+            .expect("only a Mac's engine is trusted with it");
+        let leaves = script
+            .find("if (engineHasFullscreen()) return;")
+            .expect("the polyfill stays out where the engine has fullscreen");
+        let installs = script
+            .find("window.__PAKE_FULLSCREEN_POLYFILL__ = true;")
+            .expect("the polyfill marks itself installed");
+        assert!(mac_only < 200);
+        assert!(asks < leaves && leaves < installs);
     }
 }

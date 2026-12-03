@@ -10,7 +10,7 @@ This tutorial takes you from an empty terminal to a desktop app you can open fro
 
 ## Prepare your machine
 
-Pake needs Node.js 20.9 or later and Rust 1.85 or later. Check what you already have:
+Pake needs Node.js 22.12 or later and Rust 1.85 or later. Check what you already have:
 
 ```bash
 node -v
@@ -21,7 +21,7 @@ If Rust is missing, Pake asks whether to install it on the first build, so you c
 
 - **macOS**: Xcode Command Line Tools, installed with `xcode-select --install`.
 - **Windows**: Visual Studio Build Tools with the C++ workload. Follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) if you have not set them up before.
-- **Linux**: the WebKitGTK development packages listed in [Advanced Usage](advanced-usage.md#prerequisites).
+- **Linux**: the WebKitGTK 2.40 or later development packages listed in [Advanced Usage](advanced-usage.md#prerequisites).
 
 ## Install the CLI
 
@@ -53,7 +53,7 @@ pake https://excalidraw.com --name Excalidraw --width 1400 --height 900 --hide-t
 
 - `--width` and `--height` set the starting window size, 1200 by 780 by default.
 - `--hide-title-bar` gives an immersive window on macOS, with the page running up to the top edge.
-- `--icon` takes a local or remote image when the site icon looks poor; [macOSicons](https://macosicons.com/#/) is a good source.
+- `--icon` takes a local or remote image when the site icon looks poor; [macOSicons](https://macosicons.com/#/) is a good source. On macOS it also accepts a local Icon Composer `.icon` package; see the [CLI reference](cli-usage.md#icon).
 - `--show-system-tray` keeps the app in the menu bar or system tray.
 
 Every option, with examples, is in the [CLI reference](cli-usage.md).

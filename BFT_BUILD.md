@@ -326,3 +326,27 @@ cd <仓库目录>
 | `assets/bft-icon.ico`             | 应用图标（CI 用 raw URL 引用）                          |
 | `bin/`                            | Pake CLI 源码（一般不需要改）                           |
 | `src-tauri/`                      | Tauri 壳（一般不需要改）                                |
+
+---
+
+## 9. 上游同步
+
+本仓库的历史是压平的（根提交为 `6f25f39`），与 `tw93/Pake` 没有共同祖先，直接 `git merge upstream/main` 会把每个文件都当成新增冲突。同步方式：
+
+| 项 | 值 |
+| --- | --- |
+| 已合并的上游版本 | `V3.21.0`（2026-11-23） |
+| 上次合并用的基线提交 | `7a034703`（上游 `3.17.7`，与本地改造前的树最接近） |
+| 本地备份分支 | `backup/pre-upstream-v3.21.0`（合并前状态） |
+
+```bash
+git remote add upstream https://github.com/tw93/Pake.git   # 只需一次
+git fetch upstream --tags --prune
+# 把根提交 graft 到本次基线，git 才会以该提交为 merge base
+git replace --graft 6f25f39 7a034703
+git merge V3.21.0 --no-ff
+```
+
+下次同步时把 `7a034703` 换成上一次合并的版本提交（即 `git log --format=%P -1 <上次合并提交>` 的上游父提交），并把替换关系改到新的基线上：`git replace -f --graft 6f25f39 <新基线>`。
+
+冲突集中在少数文件，处理原则：`README.md` 保留本仓库版本；`src-tauri/{Cargo.toml,build.rs,capabilities/default.json,src/lib.rs,src/app/invoke.rs}` 取两边并集（本地的 `app_info`/`install_update` 与上游新增命令都要保留）；`bin/helpers/merge.ts` 保留「图标资源合并而非覆盖」的本地改动；`.github/workflows/quality-and-test.yml` 保持只跑 `pull_request` 与手动触发。合并后必须重新 `pnpm run cli:build` 生成 `dist/cli.js`。

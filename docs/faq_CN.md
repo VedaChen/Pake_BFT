@@ -19,8 +19,8 @@
   - [Linux：AppImage 打开后按钮或键盘在 Wayland 下不可用](#linuxappimage-打开后按钮或键盘在-wayland-下不可用)
   - [Linux："cargo: command not found" 即使已安装 Rust](#linuxcargo-command-not-found-即使已安装-rust)
   - [Windows：首次构建时安装超时](#windows首次构建时安装超时)
-  - [Windows：缺少 Visual Studio 构建工具](#windows缺少-visual-studio-构建工具)
-  - [macOS：构建失败，出现模块编译错误](#macos构建失败出现模块编译错误)
+  - [Windows：缺少 VS 构建工具](#windows缺少-vs-构建工具)
+  - [macOS：构建时模块编译出错](#macos构建时模块编译出错)
 - [运行时问题](#运行时问题)
   - [应用窗口太小/太大](#应用窗口太小太大)
   - [应用图标显示不正确](#应用图标显示不正确)
@@ -65,7 +65,7 @@ rustc --version
 设置开发环境时需要：
 
 - Rust ≥1.85.0（使用 `rustc --version` 检查）
-- Node.js ≥20.9.0（使用 `node --version` 检查）
+- Node.js ≥22.12.0（使用 `node --version` 检查）
 
 完整的前置条件见[开发工作流](advanced-usage_CN.md#前置条件)。
 
@@ -199,7 +199,7 @@ docker run --rm --privileged \
   https://example.com --name MyApp --targets appimage
 ```
 
-> **提示：** 生成的 AppImage 可能属于 root，需要执行 `sudo chown $(id -nu):$(id -ng) ./output/MyApp.AppImage` 调整所有权。
+> **提示：** 生成的 AppImage 可能属于 root，需要执行 `sudo chown $(id -nu):$(id -ng) ./output/myapp.AppImage` 调整所有权。
 
 **原因：**
 
@@ -229,7 +229,7 @@ AppImage 构建成功，但启动时立即崩溃：
 pake https://example.com --name MyApp --targets zst
 ```
 
-这会生成 pacman 包（`*.pkg.tar.zst`），安装到系统路径，WebKit 按系统原生路径解析辅助进程，不存在重定位问题。用 `sudo pacman -U MyApp-*.pkg.tar.zst` 安装。
+这会生成 pacman 包（`*.pkg.tar.zst`），安装到系统路径，WebKit 按系统原生路径解析辅助进程，不存在重定位问题。用 `sudo pacman -U myapp-*.pkg.tar.zst` 安装。
 
 **解决方案 2：在 Docker（基于 Debian）中构建 AppImage**
 
@@ -248,7 +248,7 @@ docker run --rm --privileged \
 解压后补上缺失的软链接，再运行内部的 `AppRun`：
 
 ```bash
-./MyApp.AppImage --appimage-extract
+./myapp.AppImage --appimage-extract
 cd squashfs-root
 mkdir -p lib && ln -s ../usr/lib/webkit2gtk-4.1 lib/webkit2gtk-4.1
 ./AppRun
@@ -261,13 +261,13 @@ mkdir -p lib && ln -s ../usr/lib/webkit2gtk-4.1 lib/webkit2gtk-4.1
 Pake 会在 niri 会话中自动避开保守的 WebKit 渲染参数。也可以手动强制使用原生 WebKit 渲染路径：
 
 ```bash
-PAKE_LINUX_WEBKIT_SAFE_MODE=0 ./MyApp.AppImage
+PAKE_LINUX_WEBKIT_SAFE_MODE=0 ./myapp.AppImage
 ```
 
 如果你的系统反而出现白屏，可以重新启用保守 WebKit workaround：
 
 ```bash
-PAKE_LINUX_WEBKIT_SAFE_MODE=1 ./MyApp.AppImage
+PAKE_LINUX_WEBKIT_SAFE_MODE=1 ./myapp.AppImage
 ```
 
 **原因：**
@@ -343,7 +343,7 @@ pake https://github.com --name GitHub
 - 首次安装：Windows 上需要 10-15 分钟
 - 后续构建：依赖已缓存，速度会快很多
 
-### Windows：缺少 Visual Studio 构建工具
+### Windows：缺少 VS 构建工具
 
 构建失败，提示缺少 MSVC 或 Windows SDK。
 
@@ -353,7 +353,7 @@ pake https://github.com --name GitHub
 2. 安装时选择"使用 C++ 的桌面开发"
 3. ARM64 支持：在"单个组件"下额外选择"MSVC v143 - VS 2022 C++ ARM64 构建工具"
 
-### macOS：构建失败，出现模块编译错误
+### macOS：构建时模块编译出错
 
 在 macOS 26 Beta 或更新版本上，可能看到与 `CoreFoundation` 或 `_Builtin_float` 模块相关的错误。
 
@@ -385,13 +385,14 @@ pake https://example.com --width 1200 --height 800
 
 确保为你的平台使用正确的图标格式：
 
-- **macOS**：`.icns` 格式
+- **macOS**：`.icns` 格式，或本地的 Icon Composer `.icon` 包。传入 `.icon` 时，请同时提供同名的 `.icns`，给 macOS 26 以下的系统做回退。编译外观变体需要 Xcode 26+（`actool`）。如果 `actool` 不存在、版本过低，或在 Xcode 27 上失败（见 tauri-apps/tauri#15315、#16386），会使用 `.icns` 回退。
 - **Windows**：`.ico` 格式
 - **Linux**：`.png` 格式
 
 ```bash
 # macOS
 pake https://example.com --icon ./icon.icns
+pake https://example.com --icon ./AppIcon.icon
 
 # Windows
 pake https://example.com --icon ./icon.ico
@@ -400,7 +401,7 @@ pake https://example.com --icon ./icon.ico
 pake https://example.com --icon ./icon.png
 ```
 
-Pake 可以自动转换图标，但提供正确的格式更可靠。
+Pake 可以自动转换普通图片，但提供正确的格式更可靠。Icon Composer 的 `.icon` 不能从 PNG 生成，也不能通过 URL 下载。
 
 ### 网站功能不工作（登录、上传等）
 
@@ -453,9 +454,9 @@ Pake 可以自动转换图标，但提供正确的格式更可靠。
 
    某些认证提供方，尤其是 Google，可能会阻止在嵌入式 WebView 中完成登录。由于 Pake 是把网站包装进桌面 WebView，Google 自家站点或依赖 Google OAuth 的网站，即使启用了 `--new-window` 或 `--multi-window`，也仍然可能无法在应用内完成登录。这属于提供方策略限制，不是打包逻辑错误，这类站点改用普通浏览器、浏览器安装版站点应用或官方原生桌面客户端。
 
-   Pake 会让 **Sign in with Apple**（弹窗模式，例如 Yelp、Upwork）继续走原生弹窗路径，确保 Apple 的回调可以返回原页面。在 macOS 和 Linux 上，其他登录弹窗会改在当前窗口内跳转，因为这两个平台的 WebKit 内核可能因弹窗崩溃或悄悄丢掉弹窗，Windows 上仍保持弹窗。
+   网站用自带尺寸的弹窗登录时（TikTok、Notion、X 上的 Google 登录，Yelp、Upwork 上的 Sign in with Apple），macOS 和 Windows 上的 Pake 会把这个弹窗开成独立窗口，登录完由它把结果交回原页面并自己关闭，开没开 `--new-window` 都一样。网站用普通链接或不带尺寸的 `window.open` 发起的登录，在 macOS 和 Linux 上仍在当前窗口内跳转，Linux 上的登录弹窗目前也都还是这样。
 
-   macOS 上的 Pake 应用用不了通行密钥和指纹登录，系统只把这项能力开放给浏览器和与网站域名绑定的应用，登录时改用密码加两步验证码。
+   macOS 上的 Pake 应用会把自己的通行密钥存在这台 Mac 的安全隔区里，登录时按一下指纹就行，没有 Touch ID 的 Mac 输入登录密码，需要 Apple 芯片或带 T2 芯片的 Intel Mac。这些通行密钥只在这个应用里用，iCloud 钥匙串和 iPhone 上已有的用不了，第一次先用其他方式登录，再到网站设置里添加一个通行密钥。用 `--incognito` 或 `--ignore-certificate-errors` 打包的应用不保存通行密钥，用手机扫码登录暂时还不支持。
 
 5. **微信 Web 版登录环境异常**
 

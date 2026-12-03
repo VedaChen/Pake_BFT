@@ -32,7 +32,6 @@ pub struct WindowConfig {
     pub password_autosave: bool,
     pub title: Option<String>,
     pub enable_wasm: bool,
-    pub enable_drag_drop: bool,
     #[serde(default)]
     pub new_window: bool,
     pub start_to_tray: bool,
@@ -42,6 +41,22 @@ pub struct WindowConfig {
     pub internal_url_regex: String,
     #[serde(default)]
     pub enable_find: bool,
+    /// macOS only: Back and Forward buttons in the title bar, beside the
+    /// traffic lights. Off unless the app asks for them.
+    #[serde(default)]
+    pub navigation_buttons: bool,
+    /// macOS only: no Dock icon, the app lives in its menu bar icon, as a
+    /// music player left playing does (a user's request, 2026-11-22). It
+    /// needs that icon to come back, so it holds only with the tray on.
+    /// Set by the runtime builder, not a CLI flag.
+    #[serde(default)]
+    pub hide_dock_icon: bool,
+    /// The per-site tweaks `style.js` puts on a few sites, such as X's
+    /// centred column. Set by the runtime builder, not a CLI flag: an app
+    /// whose extension restyles its site turns them off so the two do not
+    /// fight, which takes effect only where the extensions run.
+    #[serde(default = "default_site_styles")]
+    pub site_styles: bool,
     #[serde(default = "default_zoom")]
     pub zoom: u32,
     #[serde(default)]
@@ -57,6 +72,10 @@ fn default_zoom() -> u32 {
 }
 
 fn default_restore_last_url() -> bool {
+    true
+}
+
+fn default_site_styles() -> bool {
     true
 }
 
@@ -130,9 +149,21 @@ pub struct PakeConfig {
     pub multi_instance: bool,
     #[serde(default)]
     pub multi_window: bool,
+    /// Open at login. Read only from a runtime override: the app then keeps its own
+    /// login item in step at every start (see `autostart.rs`).
+    #[serde(default)]
+    pub launch_at_login: bool,
+    /// Built-in filter lists to block with: `ads`, `trackers`, `cookies`,
+    /// `china`. Only builds with the `content-blocking` feature read it.
+    #[serde(default)]
+    pub content_blocking: Vec<String>,
     /// Replaces the compiled custom.js when a runtime override supplies one.
     #[serde(skip)]
     pub runtime_custom_js: Option<String>,
+    /// The `extensions` folder of a runtime override when it holds an unpacked
+    /// browser extension. macOS 15.4 and later and Windows load what is in it.
+    #[serde(skip)]
+    pub runtime_extensions: Option<std::path::PathBuf>,
     /// Set when a runtime override supplied the app identity, so per-app
     /// directories follow the identifier rather than the product name.
     #[serde(skip)]
@@ -142,6 +173,12 @@ pub struct PakeConfig {
 impl PakeConfig {
     pub fn show_system_tray(&self) -> bool {
         self.system_tray.copied()
+    }
+
+    /// The Dock icon goes only when the menu bar icon is there to open the app.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn hides_dock_icon(&self) -> bool {
+        self.windows[0].hide_dock_icon && self.show_system_tray()
     }
 
     pub fn remote_capability(
@@ -255,6 +292,55 @@ mod tests {
         let legacy: WindowConfig = serde_json::from_value(legacy).unwrap();
         assert!(!legacy.password_autosave);
         assert!(!legacy.password_autosave_enabled());
+    }
+
+    #[test]
+    fn navigation_buttons_are_opt_in() {
+        let window = config_for("https://example.com").windows.remove(0);
+        let mut window = serde_json::to_value(window).unwrap();
+        window.as_object_mut().unwrap().remove("navigation_buttons");
+        let legacy: WindowConfig = serde_json::from_value(window.clone()).unwrap();
+        assert!(!legacy.navigation_buttons);
+
+        window["navigation_buttons"] = true.into();
+        let asked: WindowConfig = serde_json::from_value(window).unwrap();
+        assert!(asked.navigation_buttons);
+    }
+
+    #[test]
+    fn the_dock_icon_goes_only_when_asked_and_the_tray_is_on() {
+        let mut config = config_for("https://example.com");
+        let mut window = serde_json::to_value(config.windows[0].clone()).unwrap();
+        window.as_object_mut().unwrap().remove("hide_dock_icon");
+        config.windows[0] = serde_json::from_value(window).unwrap();
+        assert!(!config.windows[0].hide_dock_icon);
+
+        config.windows[0].hide_dock_icon = true;
+        config.system_tray = FunctionON {
+            macos: false,
+            linux: false,
+            windows: false,
+        };
+        assert!(!config.hides_dock_icon());
+        config.system_tray = FunctionON {
+            macos: true,
+            linux: true,
+            windows: true,
+        };
+        assert!(config.hides_dock_icon());
+    }
+
+    #[test]
+    fn site_styles_stay_on_unless_the_builder_turns_them_off() {
+        let window = config_for("https://example.com").windows.remove(0);
+        let mut window = serde_json::to_value(window).unwrap();
+        window.as_object_mut().unwrap().remove("site_styles");
+        let legacy: WindowConfig = serde_json::from_value(window.clone()).unwrap();
+        assert!(legacy.site_styles);
+
+        window["site_styles"] = false.into();
+        let off: WindowConfig = serde_json::from_value(window).unwrap();
+        assert!(!off.site_styles);
     }
 
     #[test]

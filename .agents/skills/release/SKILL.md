@@ -1,23 +1,22 @@
 ---
 name: release
-description: Prepare, validate, and publish a Pake release. Not for version bumps without release intent.
+description: Prepare, validate, and publish a Pake release once the maintainer asks for one in the current turn. Not for version bumps without release intent.
 version: 1.7.0
 allowed-tools:
   - Bash
   - Read
   - Grep
   - Glob
-disable-model-invocation: true
 ---
 
 # Release Skill
 
-Use this skill when preparing or executing a Pake release. Shared facts live in `AGENTS.md` and are not repeated here: the four version files and tag format (Version Management), CI jobs, Trusted Publishing, surface separation, and the contributors bot (Release Workflow), and issue closeout (Issue Closeout After a Fix).
+Use this skill when preparing or executing a Pake release. Shared facts live in `.claude/rules/release.md` and are not repeated here: the four version files and tag format (Version Management), CI jobs, Trusted Publishing, surface separation, and the contributors bot (Release Workflow), and issue closeout (Issue Closeout After a Fix).
 
 ## Pre-Release
 
 1. [ ] Before changing files or running any formatter/build, freeze the full baseline with `git status --short --branch -uall`, `git diff`, and `git diff --cached`. If the checkout contains unrelated or ambiguously owned changes, prepare the release in an isolated worktree.
-2. [ ] Confirm the new version (`jq .version package.json`; previous tag per AGENTS.md Version Management) and that `npm view pake-cli@X.Y.Z version` returns 404.
+2. [ ] Confirm the new version (`jq .version package.json`; previous tag per `.claude/rules/release.md`) and that `npm view pake-cli@X.Y.Z version` returns 404.
 3. [ ] Update all four version files.
 4. [ ] `pnpm run format`, then `pnpm test`. If `pnpm test` fails at the suite's `pnpm install pake-cli@latest` (run in `/tmp`) against a mirror, re-run once; two consecutive failures are real.
 5. [ ] `pnpm run cli:build`, then `pnpm run release:check` (version sync, format, vitest, package contents, npm dry-run).
@@ -31,7 +30,7 @@ git tag -a VX.Y.Z -m "Release VX.Y.Z"
 git push origin VX.Y.Z
 ```
 
-If the bump push is rejected, rebase onto the contributors bot commit as AGENTS.md describes, push, then tag the last real commit. Never force-push.
+If the bump push is rejected, rebase onto the contributors bot commit as `.claude/rules/release.md` describes, push, then tag the last real commit. Never force-push.
 
 1. [ ] `gh run list --workflow=release.yml`, then poll `gh run view <run-id> --json status,conclusion`.
 2. [ ] `gh release view VX.Y.Z --json tagName,url,assets`, then fill the title and body per **GitHub Release Notes** below; CI leaves a bare placeholder.
@@ -47,8 +46,8 @@ For CLI or Rust-template fixes that must reach npm without an app release. The v
 1. [ ] Bump all four version files, `pnpm run cli:build`, stage the version files and `git add -f dist/cli.js`.
 2. [ ] `pnpm run release:check` (already includes vitest). For a Rust-template fix, also run the narrow current-platform Rust check.
 3. [ ] Commit `chore: bump version to VX.Y.Z`, push `main`, record `<publish-sha>` with `git rev-parse HEAD`.
-4. [ ] Wait for `gh run list --workflow=quality-and-test.yml --commit <publish-sha> --limit 3 --json databaseId,headSha,status,conclusion` to be `completed` / `success`; for Rust-template changes also `Full Tauri Build (windows-latest)`.
-5. [ ] `gh workflow run npm-publish.yml --ref main -f expected_sha=<publish-sha> -f quality_run_id=<quality-run-id>`. If `main` moved, wait for the new head's own Quality run.
+4. [ ] Wait for `gh run list --workflow=quality-and-test.yml --commit <publish-sha> --limit 3 --json databaseId,headSha,status,conclusion` to be `completed` / `success`; for Rust-template changes also `Full Tauri Build (windows-latest)`; a `<publish-sha>` without its own run (docs-only, or the `[skip ci]` bot commit) needs one dispatched first.
+5. [ ] `gh workflow run npm-publish.yml --ref main -f expected_sha=<publish-sha> -f quality_run_id=<quality-run-id>`. If `main` moved, the new head needs its own green Quality run; a docs-only head or the `[skip ci]` bot commit gets none automatically, so dispatch one with `gh workflow run quality-and-test.yml --ref main`.
 6. [ ] Poll `gh run view <run-id> --json headSha,status,conclusion`; `headSha` and the npm `gitHead` must both equal `<publish-sha>`.
 7. [ ] Issue closeout per AGENTS.md; for a Rust-template fix, tell users to rebuild their app after upgrading.
 
@@ -77,7 +76,13 @@ Before writing notes, `gh release view <previous release>` and treat its structu
 
 Special thanks to @user for the reports and PRs behind this release. If Pake helps you, please consider giving it a star and recommending it to your friends.
 
+### Pake App
+
+If you would rather click than type commands, [Pake App](https://pake.run/) makes apps from a ready-made gallery or any URL on Mac, Windows and Linux, with no Node.js or Rust to install, and adds ad blocking and updates for the apps you made. You can [download it here](https://pake.run/). The CLI stays free and open source.
+
 > https://github.com/tw93/Pake
 ```
+
+The Pake App section goes in every release, in English only and without a price (maintainer 2026-11-21, V3.20.0, after Mole's releases). Name only what the app does on all three platforms. A regression that appeared and was fixed between two `V*` tags is not a changelog item, even when an npm-only version carried it: V3.20.0 left out the Linux title bar that 3.19.5 lost and 3.19.6 gave back.
 
 Apply with `gh release edit VX.Y.Z --title "VX.Y.Z Codename" --notes-file notes.md`.

@@ -23,6 +23,12 @@ import {
 } from '@/utils/dir';
 import { PakeError } from '@/utils/error';
 import { LINUX_TARGET_TYPES, resolveLinuxBundleTargets } from '@/utils/targets';
+import { validateInjectInput } from '@/utils/validate';
+import {
+  applyDarwinIconComposerPackage,
+  iconPathExtension,
+  isMacOSIconComposerPackage,
+} from '@/helpers/icon-composer';
 
 /**
  * Pure transform from CLI options to the window-config slice that gets
@@ -58,7 +64,6 @@ export function buildWindowConfigOverrides(
     password_autosave: options.passwordAutosave,
     title: options.title,
     enable_wasm: options.wasm,
-    enable_drag_drop: options.enableDragDrop,
     start_to_tray: options.startToTray && options.showSystemTray,
     force_internal_navigation: options.forceInternalNavigation,
     internal_url_regex: options.internalUrlRegex,
@@ -373,7 +378,7 @@ export async function resolveSystemTrayIconPath(
   }
 }
 
-async function mergeIcons(
+export async function mergeIcons(
   options: PakeAppOptions,
   name: string,
   tauriConf: PakeTauriConfig,
@@ -397,7 +402,7 @@ async function mergeIcons(
       fileExt: '.icns',
       path: `icons/${safeAppName}.icns`,
       defaultIcon: 'icons/icon.icns',
-      message: 'macOS icon must be .icns type.',
+      message: 'macOS icon must be .icns or an Icon Composer .icon package.',
     },
   };
 
@@ -408,9 +413,38 @@ async function mergeIcons(
 
   if (exists) {
     let updateIconPath = true;
-    const customIconExt = path.extname(resolvedIconPath).toLowerCase();
+    let composerIconApplied = false;
+    const customIconExt = iconPathExtension(resolvedIconPath);
 
-    if (customIconExt !== iconInfo.fileExt) {
+    if (platform === 'darwin' && customIconExt === '.icon') {
+      if (!(await isMacOSIconComposerPackage(resolvedIconPath))) {
+        updateIconPath = false;
+        logger.warn(
+          `✼ macOS .icon must be an Icon Composer package (a directory containing icon.json), but you gave ${resolvedIconPath}`,
+        );
+        tauriConf.bundle.icon = [iconInfo.defaultIcon];
+      } else {
+        const destIconsDir = path.join(npmDirectory, 'src-tauri/icons');
+        const defaultIcnsPath = path.join(
+          npmDirectory,
+          'src-tauri',
+          iconInfo.defaultIcon,
+        );
+        const { bundleIcon } = await applyDarwinIconComposerPackage({
+          sourceIconPath: resolvedIconPath,
+          destIconsDir,
+          safeAppName,
+          defaultIcnsPath,
+        });
+        tauriConf.bundle.icon = bundleIcon;
+        // Assets.car is read from bundle.icon; copying it into resources too
+        // would store it twice. Keep the .icns resource the plain path ships.
+        tauriConf.bundle.resources = bundleIcon.filter((icon) =>
+          icon.endsWith('.icns'),
+        );
+        composerIconApplied = true;
+      }
+    } else if (customIconExt !== iconInfo.fileExt) {
       updateIconPath = false;
       logger.warn(`✼ ${iconInfo.message}, but you give ${customIconExt}`);
       tauriConf.bundle.icon = [iconInfo.defaultIcon];
@@ -430,24 +464,24 @@ async function mergeIcons(
         try {
           await fsExtra.copy(resolvedIconPath, iconPath);
         } catch (error) {
-          if (
-            !(
-              error instanceof Error &&
-              error.message.includes(
-                'Source and destination must not be the same',
-              )
+          if (!(
+            error instanceof Error &&
+            error.message.includes(
+              'Source and destination must not be the same',
             )
-          ) {
+          )) {
             throw error;
           }
         }
       }
     }
 
-    if (updateIconPath) {
-      tauriConf.bundle.icon = [iconInfo.path];
-    } else {
-      logger.warn(`✼ Icon will remain as default.`);
+    if (!composerIconApplied) {
+      if (updateIconPath) {
+        tauriConf.bundle.icon = [iconInfo.path];
+      } else {
+        logger.warn(`✼ Icon will remain as default.`);
+      }
     }
   } else {
     logger.warn(
@@ -481,15 +515,9 @@ async function injectCustomCode(
   );
 
   if (inject?.length > 0) {
-    const injectArray = Array.isArray(inject) ? inject : [inject];
-    if (
-      !injectArray.every(
-        (item) => item.endsWith('.css') || item.endsWith('.js'),
-      )
-    ) {
-      logger.error('The injected file must be in either CSS or JS format.');
-      return;
-    }
+    const injectArray = validateInjectInput(
+      Array.isArray(inject) ? inject : [inject],
+    );
     const files = injectArray.map((filepath) =>
       path.isAbsolute(filepath) ? filepath : path.join(process.cwd(), filepath),
     );

@@ -46,6 +46,8 @@ document.addEventListener("keydown", (e) => {
 
 ### Download Error Notifications
 
+Downloads also report in the window itself: a short message at the bottom right says when a download starts, when it is saved to the download folder, when it fails, and when the download folder cannot be used, then fades after about three seconds. The language follows the system, Chinese or English. Downloads that end on a non-2xx response are reported as failed, not saved.
+
 When a download fails, Pake shows a notification in Chinese or English based on the browser language. It covers regular HTTP(S), Data URI (base64 encoded files), Blob URL (dynamically generated files) and context menu downloads, uses native OS notifications once permission is granted, and falls back to console logging otherwise. To enable notifications, request permission in your injected JavaScript:
 
 ```javascript
@@ -69,6 +71,8 @@ window.__TAURI__.core.invoke("handle_scroll", {
   scrollX: window.scrollX,
 });
 ```
+
+`window.__TAURI__` exists only for your own code, a bundled local page or a script you inject with `--inject` that names it, and carries what a page is allowed to call: `core.invoke`, `shell.open` and `window.getCurrentWindow()` with `close`, `minimize`, `maximize`, `toggleMaximize`, `setResizable`, `startDragging`, `isFullscreen`, `setFullscreen` and `theme`. A packaged website sees no such object, because some sites, DeepSeek among them, treat it as an unofficial client and show a warning.
 
 **Container Side (Rust):**
 
@@ -159,7 +163,7 @@ pake https://github.com --name "GitHub Work" --identifier com.example.github.wor
 │   │   ├── app/           # Core modules (window, menu, shortcuts, etc.)
 │   │   ├── inject/        # Injected scripts (CSS, JS, event listeners)
 │   │   └── lib.rs         # Application entry point
-│   ├── icons/             # macOS icons (.icns)
+│   ├── icons/             # macOS icons (.icns, Icon Composer .icon)
 │   ├── png/               # Windows/Linux icons (.ico, .png)
 │   ├── pake.json          # Runtime configuration template
 │   └── tauri.*.conf.json  # Platform-specific configs
@@ -171,7 +175,7 @@ pake https://github.com --name "GitHub Work" --identifier com.example.github.wor
 
 ### Prerequisites
 
-- Node.js ≥22 (recommended LTS, minimum ≥20.9.0)
+- Node.js ≥22.12.0
 - Rust ≥1.85.0 (recommended stable)
 
 #### Platform-Specific Requirements

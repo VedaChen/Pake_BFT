@@ -27,11 +27,13 @@ const WEBKIT_DMABUF_RENDERER_FORCE_SHM: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM
 #[cfg(target_os = "linux")]
 const GDK_BACKEND: &str = "GDK_BACKEND";
 
+#[cfg(target_os = "macos")]
+use app::window::enter_configured_fullscreen;
 use app::{
     invoke::{
         app_info, clear_dock_badge, close_notification, download_file, increment_dock_badge,
-        install_update, send_notification, set_dock_badge, set_dock_badge_label,
-        set_title_bar_color, set_zoom, update_theme_mode, webview_navigate,
+        install_update, quit_app, reveal_download, send_notification, set_dock_badge,
+        set_dock_badge_label, set_title_bar_color, set_zoom, update_theme_mode, webview_navigate,
     },
     setup::{set_global_shortcut, set_system_tray},
     window::{
@@ -85,6 +87,9 @@ fn reveal_startup_window(window: WebviewWindow, init_fullscreen: bool, revealed:
             }
         }
 
+        #[cfg(target_os = "macos")]
+        enter_configured_fullscreen(&window);
+
         #[cfg(not(target_os = "linux"))]
         let _ = init_fullscreen;
     });
@@ -126,7 +131,7 @@ fn is_niri_session(niri_socket: Option<&str>, desktop_values: &[Option<&str>]) -
 /// stability in general, three months before anything Wayland-specific, and
 /// upstream still reports the blank window it prevents on X11 with the NVIDIA
 /// proprietary driver (tauri-apps/tauri#9394). This is the legacy policy;
-/// apply_linux_webkit_runtime_flags substitutes SHM on WebKitGTK 2.52+ X11.
+/// apply_linux_webkit_runtime_flags substitutes SHM on WebKitGTK 2.52+.
 ///
 /// niri is excepted because #1226 was fixed by dropping both variables, and on
 /// WebKitGTK 2.52 either one alone is enough to undo that: disabling the dmabuf
@@ -364,6 +369,14 @@ pub fn run_app() {
     if pake_config.runtime_app {
         util::set_app_user_model_id(&tauri_config.identifier);
     }
+    // A runtime app's login item follows its own setting; a CLI build has none to keep.
+    if pake_config.runtime_app {
+        app::autostart::reconcile(
+            pake_config.launch_at_login,
+            &tauri_config.identifier,
+            tauri_config.product_name.as_deref().unwrap_or("Pake"),
+        );
+    }
     let mut context = tauri::generate_context!();
     // Paths, app data and the macOS menu derive from the context, so a runtime
     // app must not share the template's identity.
@@ -375,6 +388,10 @@ pub fn run_app() {
         }
     }
     let tauri_app = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let tauri_app = tauri_app.on_web_content_process_terminate(|webview| {
+        app::recovery::on_web_process_terminated(webview);
+    });
 
     let show_system_tray = pake_config.show_system_tray();
     let hide_on_close = pake_config.windows[0].hide_on_close;
@@ -396,6 +413,8 @@ pub fn run_app() {
             // doesn't force fullscreen on a rebuild without --fullscreen.
             StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::FULLSCREEN
         })
+        // A popup a page opened is sized by that page, every time.
+        .with_filter(|label| !label.starts_with(app::window::POPUP_WINDOW_LABEL_PREFIX))
         .build();
 
     #[allow(deprecated)]
@@ -412,6 +431,12 @@ pub fn run_app() {
         let instance_revealed = startup_window_revealed.clone();
         app_builder = app_builder.plugin(tauri_plugin_single_instance::init(
             move |app, _args, _cwd| {
+                // A second launch that only asks for an extension's page.
+                #[cfg(target_os = "windows")]
+                if let Some(id) = app::extensions::requested_settings(&_args) {
+                    app::extensions::open_page(app, &id);
+                    return;
+                }
                 if multi_window {
                     open_additional_window_safe(app);
                 } else if let Some(window) = app.get_webview_window("pake") {
@@ -419,6 +444,8 @@ pub fn run_app() {
                     let _ = window.unminimize();
                     let _ = window.show();
                     reapply_window_icon(&window);
+                    #[cfg(target_os = "macos")]
+                    enter_configured_fullscreen(&window);
                     let _ = window.set_focus();
                 }
             },
@@ -483,6 +510,8 @@ pub fn run_app() {
             set_title_bar_color,
             app_info,
             install_update,
+            quit_app,
+            reveal_download,
         ])
         .setup(move |app| {
             // Grant remote IPC only to the immutable, packaged entry origins,
@@ -490,6 +519,12 @@ pub fn run_app() {
             if let Some(capability) = pake_config.remote_capability()? {
                 app.add_capability(capability)?;
             }
+            // No Dock icon: the app is reached through its menu bar icon.
+            #[cfg(target_os = "macos")]
+            if pake_config.hides_dock_icon() {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            app.manage(crate::util::LastDownload::default());
             app.manage(MultiWindowState::new(
                 pake_config.clone(),
                 tauri_config.clone(),
@@ -502,7 +537,14 @@ pub fn run_app() {
             // --- Menu Construction Start ---
             #[cfg(target_os = "macos")]
             {
-                app::menu::set_app_menu(app.app_handle(), multi_window, _enable_find)?;
+                // No menu where WebKit cannot run them (before macOS 15.4).
+                let extensions = pake_config
+                    .runtime_extensions
+                    .as_deref()
+                    .filter(|_| app::extensions::supported())
+                    .map(app::extensions::installed)
+                    .unwrap_or_default();
+                app::menu::set_app_menu(app.app_handle(), multi_window, _enable_find, &extensions)?;
 
                 // Event Handling for Custom Menu Item
                 app.on_menu_event(move |app_handle, event| {
@@ -510,6 +552,18 @@ pub fn run_app() {
                 });
             }
             // --- Menu Construction End ---
+
+            // Before the first window, which reads the theme as it is built.
+            #[cfg(target_os = "linux")]
+            app::color_scheme::keep_missing_dark_theme_dark();
+
+            // Where the settings of the app's extensions are kept for the builder.
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if pake_config.runtime_extensions.is_some() {
+                if let Ok(directory) = app.path().app_local_data_dir() {
+                    app::extensions::settings::set_store(app.app_handle(), directory);
+                }
+            }
 
             let window = set_window(app.app_handle(), &pake_config, &tauri_config)?;
 
@@ -611,6 +665,8 @@ pub fn run_app() {
                         cancel_startup_reveal(&reopen_revealed);
                         let _ = window.show();
                         reapply_window_icon(&window);
+                        #[cfg(target_os = "macos")]
+                        enter_configured_fullscreen(&window);
                         let _ = window.set_focus();
                     }
                 }

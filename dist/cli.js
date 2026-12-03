@@ -13,17 +13,17 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { setTimeout as setTimeout$1 } from 'timers/promises';
 import fs$1 from 'fs/promises';
+import { InvalidArgumentError, program as program$1, Option } from 'commander';
+import * as psl from 'psl';
 import { dir } from 'tmp-promise';
 import { fileTypeFromBuffer } from 'file-type';
-import * as psl from 'psl';
-import { InvalidArgumentError, program as program$1, Option } from 'commander';
 
 var name = "pake-cli";
-var version = "3.17.7";
+var version = "3.21.0";
 var description = "Turn any website into a lightweight desktop app with one command. 一键把网站打包成轻量桌面应用。";
 var homepage = "https://pake.run";
 var engines = {
-	node: ">=20.9.0"
+	node: ">=22.12.0"
 };
 var packageManager = "pnpm@10.26.2";
 var bin = {
@@ -77,15 +77,15 @@ var type = "module";
 var exports$1 = "./dist/cli.js";
 var license = "GPL-3.0-or-later";
 var dependencies = {
-	"@tauri-apps/api": "~2.10.1",
-	"@tauri-apps/cli": "^2.10.0",
-	chalk: "^5.6.2",
-	commander: "^14.0.3",
-	execa: "^9.6.1",
-	"file-type": "^21.3.4",
-	"fs-extra": "^11.3.3",
+	"@tauri-apps/api": "~2.12.5",
+	"@tauri-apps/cli": "^2.12.6",
+	chalk: "^6.0.1",
+	commander: "^15.1.0",
+	execa: "^10.2.1",
+	"file-type": "^22.3.0",
+	"fs-extra": "^11.4.1",
 	loglevel: "^1.9.2",
-	ora: "^9.3.0",
+	ora: "^10.0.0",
 	prompts: "^2.4.2",
 	psl: "^1.15.0",
 	sharp: "^0.35.5",
@@ -93,23 +93,23 @@ var dependencies = {
 	"update-notifier": "^7.3.1"
 };
 var devDependencies = {
-	"@rollup/plugin-alias": "^6.0.0",
-	"@rollup/plugin-commonjs": "^29.0.0",
+	"@rollup/plugin-alias": "^6.0.1",
+	"@rollup/plugin-commonjs": "^29.0.3",
 	"@rollup/plugin-json": "^6.1.0",
 	"@rollup/plugin-replace": "^6.0.3",
-	"@rollup/plugin-terser": "^0.4.4",
 	"@types/fs-extra": "^11.0.4",
-	"@types/node": "^25.3.2",
+	"@types/node": "^26.6.6",
 	"@types/prompts": "^2.4.9",
 	"@types/tmp": "^0.2.6",
-	"@types/update-notifier": "^6.0.8",
+	"@types/update-notifier": "^6.0.9",
 	"cross-env": "^10.1.0",
-	prettier: "^3.8.1",
-	rollup: "^4.59.0",
-	"rollup-plugin-typescript2": "^0.36.0",
-	tslib: "^2.8.1",
-	typescript: "^5.9.3",
-	vitest: "^4.0.18"
+	prettier: "^3.10.1",
+	rollup: "^4.68.8",
+	"rollup-plugin-typescript2": "^0.37.0",
+	tslib: "^2.9.1",
+	typescript: "^6.0.3",
+	vite: "^8.3.8",
+	vitest: "^5.1.1"
 };
 var pnpm = {
 	overrides: {
@@ -586,10 +586,19 @@ async function enterBuildWorkspace() {
 
 async function terminateBuildTree(pid) {
     if (process.platform === 'win32') {
-        await execa('taskkill', ['/pid', String(pid), '/T', '/F'], {
-            timeout: 5000,
-            windowsHide: true,
-        });
+        try {
+            await execa('taskkill', ['/pid', String(pid), '/T', '/F'], {
+                timeout: 5000,
+                windowsHide: true,
+            });
+        }
+        catch (error) {
+            // 128 is "process not found": a failed build has usually exited before
+            // it rejects. Treating that as unconfirmed kept the cache lock, and
+            // every later build refused to start until it was deleted by hand.
+            if (error.exitCode !== 128)
+                throw error;
+        }
         return;
     }
     const killGroup = (signal) => {
@@ -839,7 +848,7 @@ function hasWindowsGnuToolchain() {
 
 async function combineFiles(files, output) {
     const contents = await Promise.all(files.map(async (file) => {
-        if (file.endsWith('.css')) {
+        if (file.toLowerCase().endsWith('.css')) {
             const fileContent = await fs$1.readFile(file, 'utf-8');
             return `window.addEventListener('DOMContentLoaded', (_event) => {
         const css = ${JSON.stringify(fileContent)};
@@ -925,6 +934,366 @@ function resolveLinuxBundleTargets(targets) {
     return { bundleTargets, hasValidTarget: requested.length > 0 };
 }
 
+// Extracts the domain from a given URL.
+function getDomain(inputUrl) {
+    try {
+        const url = new URL(inputUrl);
+        // Use PSL to parse domain names.
+        const parsed = psl.parse(url.hostname);
+        // If domain is available, split it and return the SLD.
+        if ('domain' in parsed && parsed.domain) {
+            return parsed.domain.split('.')[0];
+        }
+        else {
+            return null;
+        }
+    }
+    catch (error) {
+        return null;
+    }
+}
+// Appends 'https://' protocol to the URL if not present.
+function appendProtocol(inputUrl) {
+    try {
+        new URL(inputUrl);
+        return inputUrl;
+    }
+    catch {
+        return `https://${inputUrl}`;
+    }
+}
+// Normalizes the URL by ensuring it has a protocol and is valid.
+function normalizeUrl(urlToNormalize) {
+    const urlWithProtocol = appendProtocol(urlToNormalize);
+    try {
+        new URL(urlWithProtocol);
+        return urlWithProtocol;
+    }
+    catch (err) {
+        throw new Error(`Your url "${urlWithProtocol}" is invalid: ${err.message}`);
+    }
+}
+// Compiles a comma-separated domain list into a regex source for
+// internal_url_regex. Each domain is escaped and matched against the URL host
+// and its subdomains so path or query text cannot accidentally opt a link in.
+// Returns '' for empty input.
+function safeDomainsToRegex(domains) {
+    const escaped = domains
+        .split(',')
+        .map((domain) => domain.trim().toLowerCase())
+        .filter(Boolean)
+        .map((domain) => domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return escaped.length
+        ? `^https?:\\/\\/(?:[^/?#@]+\\.)*(?:${escaped.join('|')})(?::\\d+)?(?:[/?#]|$)`
+        : '';
+}
+
+function validateNumberInput(value) {
+    if (value.trim() === '') {
+        throw new InvalidArgumentError('Not a number.');
+    }
+    const parsedValue = Number(value);
+    if (!Number.isFinite(parsedValue)) {
+        throw new InvalidArgumentError('Not a number.');
+    }
+    if (parsedValue < 0) {
+        throw new InvalidArgumentError('Must not be negative.');
+    }
+    return parsedValue;
+}
+// Path-shaped input (./x, ../x, /x, ~/x, C:\x). A missing path must fail
+// loudly: appending https:// to "./typo" would otherwise produce a valid URL
+// like https://./typo and a silently broken app (worst case for agents).
+const PATH_LIKE_PATTERN = /^(\.{1,2}[\\/]|[\\/]|~[\\/]|[a-zA-Z]:[\\/])/;
+function validateUrlInput(url) {
+    const isFile = fs.existsSync(url);
+    if (!isFile) {
+        if (PATH_LIKE_PATTERN.test(url)) {
+            throw new InvalidArgumentError(`Local path "${url}" does not exist. Check the path, or pass a web URL instead.`);
+        }
+        try {
+            return normalizeUrl(url);
+        }
+        catch (error) {
+            if (error instanceof Error) {
+                throw new InvalidArgumentError(error.message);
+            }
+            throw error;
+        }
+    }
+    return url;
+}
+function validateDownloadDirInput(value) {
+    if (value === '')
+        return value;
+    const homeRelative = value.startsWith('~/') ? value.slice(2) : null;
+    const invalidHomePath = homeRelative !== null &&
+        (path.isAbsolute(homeRelative) ||
+            (process.platform === 'win32' &&
+                /^(?:[a-zA-Z]:|[\\/])/.test(homeRelative)));
+    if (invalidHomePath ||
+        value.includes('\0') ||
+        !(path.isAbsolute(value) || value === '~' || value.startsWith('~/')) ||
+        (process.platform === 'win32' &&
+            value !== '~' &&
+            !value.startsWith('~/') &&
+            !/^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(value))) {
+        throw new PakeError('Invalid download directory.', {
+            code: 'INVALID_INPUT',
+            hint: 'Use an absolute path or a quoted ~/path; relative paths are not supported.',
+        });
+    }
+    return value;
+}
+const INJECT_EXTENSIONS = new Set(['.css', '.js']);
+// Shared by --inject and the config "inject" field, so a bad file fails before
+// anything is built. The flag has split its value on commas already; a config
+// entry is one path and may hold a comma.
+function validateInjectInput(inject, cwd = process.cwd()) {
+    if (!Array.isArray(inject))
+        return [];
+    const files = inject
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+    for (const file of files) {
+        if (!INJECT_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+            throw new PakeError(`Injected file "${file}" is not a .css or .js file.`, {
+                code: 'INVALID_INPUT',
+                hint: 'Pass local CSS or JS files to --inject, separated by commas.',
+            });
+        }
+        const resolved = path.isAbsolute(file) ? file : path.join(cwd, file);
+        if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+            throw new PakeError(`Injected file not found: ${file}`, {
+                code: 'INVALID_INPUT',
+                hint: 'Relative --inject paths resolve against the current directory.',
+            });
+        }
+    }
+    return files;
+}
+
+const ACTOOL_VERSION_ARGS = [
+    '--version',
+    '--output-format=human-readable-text',
+];
+const ACTOOL_TIMEOUT_MS = {
+    version: 20000,
+    compile: 120000,
+};
+function iconPathExtension(iconPath) {
+    return path.extname(iconPath.replace(/[/\\]+$/, '')).toLowerCase();
+}
+function isIconComposerUrl(iconUrl) {
+    try {
+        const pathname = new URL(iconUrl).pathname
+            .replace(/\/+$/, '')
+            .toLowerCase();
+        return pathname.endsWith('.icon');
+    }
+    catch {
+        return iconUrl.replace(/\/+$/, '').toLowerCase().endsWith('.icon');
+    }
+}
+async function isMacOSIconComposerPackage(iconPath) {
+    try {
+        const stat = await fsExtra.stat(iconPath);
+        if (!stat.isDirectory()) {
+            return false;
+        }
+        return await fsExtra.pathExists(path.join(iconPath, 'icon.json'));
+    }
+    catch {
+        return false;
+    }
+}
+/** Parse `actool --version --output-format=human-readable-text`, matching Tauri. */
+function parseActoolVersion(output) {
+    for (const rawLine of output.split('\n')) {
+        const line = rawLine.trim();
+        if (line.startsWith('short-bundle-version:')) {
+            const version = line.slice('short-bundle-version:'.length).trim();
+            return version || null;
+        }
+    }
+    return null;
+}
+function actoolMajorVersion(version) {
+    const major = Number.parseInt(version.split('.')[0] ?? '', 10);
+    return Number.isFinite(major) ? major : null;
+}
+function isCommandMissing(error) {
+    if (!error || typeof error !== 'object') {
+        return false;
+    }
+    const execaError = error;
+    return (execaError.code === 'ENOENT' ||
+        execaError.exitCode === 127 ||
+        (typeof execaError.stderr === 'string' &&
+            /not found|No such file/i.test(execaError.stderr)));
+}
+async function runActool(args, timeout) {
+    const options = { stdin: 'ignore', reject: false, timeout };
+    const attempts = [
+        { file: 'xcrun', argv: ['actool', ...args] },
+        { file: 'actool', argv: args },
+    ];
+    for (const attempt of attempts) {
+        try {
+            const result = await execa(attempt.file, attempt.argv, options);
+            if (isCommandMissing(result)) {
+                continue;
+            }
+            return result;
+        }
+        catch (error) {
+            if (isCommandMissing(error)) {
+                continue;
+            }
+            throw error;
+        }
+    }
+    return null;
+}
+async function getActoolMajorVersion() {
+    const result = await runActool(ACTOOL_VERSION_ARGS, ACTOOL_TIMEOUT_MS.version);
+    if (!result) {
+        return null;
+    }
+    const version = parseActoolVersion(`${result.stdout}\n${result.stderr}`);
+    return version ? actoolMajorVersion(version) : null;
+}
+async function warnIfActoolUnavailable() {
+    const major = await getActoolMajorVersion();
+    if (major === null) {
+        logger.warn('✼ Could not find actool (needs Xcode 26+). Liquid Glass icons will not be compiled; the .icns fallback will be used.');
+        return null;
+    }
+    if (major < 26) {
+        logger.warn(`✼ actool ${major} is too old for Icon Composer .icon packages (need 26+ / Xcode 26). The .icns fallback will be used.`);
+    }
+    return major;
+}
+async function compileAssetsCar(iconPackagePath, destPath) {
+    const { path: tempRoot, cleanup } = await dir({ unsafeCleanup: true });
+    try {
+        const iconDest = path.join(tempRoot, 'Icon.icon');
+        const outputPath = path.join(tempRoot, 'out');
+        await fsExtra.copy(iconPackagePath, iconDest);
+        await fsExtra.ensureDir(outputPath);
+        // Flags match tauri-bundler 2.12.4 (crates/tauri-bundler/src/bundle/macos/icon.rs).
+        // stdin is closed so we do not inherit Node's fd 0 (tauri-apps/tauri#15315, #15991).
+        const args = [
+            iconDest,
+            '--compile',
+            outputPath,
+            '--output-format',
+            'human-readable-text',
+            '--notices',
+            '--warnings',
+            '--output-partial-info-plist',
+            path.join(outputPath, 'assetcatalog_generated_info.plist'),
+            '--app-icon',
+            'Icon',
+            '--include-all-app-icons',
+            '--accent-color',
+            'AccentColor',
+            '--enable-on-demand-resources',
+            'NO',
+            '--development-region',
+            'en',
+            '--target-device',
+            'mac',
+            '--minimum-deployment-target',
+            '26.0',
+            '--platform',
+            'macosx',
+        ];
+        await runActool(args, ACTOOL_TIMEOUT_MS.compile);
+        const assetsCar = path.join(outputPath, 'Assets.car');
+        if (!(await fsExtra.pathExists(assetsCar))) {
+            return false;
+        }
+        // Copy out before the temp directory is removed in `finally`.
+        await fsExtra.ensureDir(path.dirname(destPath));
+        await fsExtra.copy(assetsCar, destPath);
+        return true;
+    }
+    finally {
+        await cleanup();
+    }
+}
+/**
+ * Precompile an Icon Composer package to Assets.car so Tauri's bundler
+ * does not have to spawn actool itself (a known hang/crash on Xcode 27).
+ * Returns the destination path of Assets.car, or null if compilation failed.
+ */
+async function precompileIconComposerAssets(iconPackagePath, destIconsDir) {
+    const major = await getActoolMajorVersion();
+    if (major === null || major < 26) {
+        return null;
+    }
+    await fsExtra.ensureDir(destIconsDir);
+    const dest = path.join(destIconsDir, 'Assets.car');
+    if (await compileAssetsCar(iconPackagePath, dest)) {
+        return dest;
+    }
+    logger.warn('✼ actool could not compile the .icon package (tauri-apps/tauri#15315, #16386). The app will use the .icns icon instead.');
+    return null;
+}
+/**
+ * Copy a valid .icon package (and an .icns fallback) into src-tauri/icons
+ * and return the paths to set on tauriConf.bundle.icon.
+ */
+async function applyDarwinIconComposerPackage(options) {
+    const { sourceIconPath, destIconsDir, safeAppName, defaultIcnsPath } = options;
+    await fsExtra.ensureDir(destIconsDir);
+    const destIconPackage = path.join(destIconsDir, `${safeAppName}.icon`);
+    if (path.resolve(sourceIconPath) !== path.resolve(destIconPackage)) {
+        await fsExtra.copy(sourceIconPath, destIconPackage);
+    }
+    const normalizedSource = sourceIconPath.replace(/[/\\]+$/, '');
+    const siblingIcns = path.join(path.dirname(normalizedSource), `${path.parse(normalizedSource).name}.icns`);
+    const destIcns = path.join(destIconsDir, `${safeAppName}.icns`);
+    let fallbackSource = null;
+    if (await fsExtra.pathExists(siblingIcns)) {
+        const stat = await fsExtra.stat(siblingIcns);
+        if (stat.isFile()) {
+            fallbackSource = siblingIcns;
+        }
+    }
+    if (!fallbackSource && (await fsExtra.pathExists(defaultIcnsPath))) {
+        fallbackSource = defaultIcnsPath;
+    }
+    let hasIcns = false;
+    if (fallbackSource) {
+        if (path.resolve(fallbackSource) !== path.resolve(destIcns)) {
+            await fsExtra.copy(fallbackSource, destIcns);
+        }
+        hasIcns = await fsExtra.pathExists(destIcns);
+    }
+    if (!hasIcns) {
+        logger.warn('✼ No .icns fallback found next to the .icon package, and Pake default icon.icns is missing. Older macOS will not have a static icon.');
+    }
+    await warnIfActoolUnavailable();
+    const compiledCar = await precompileIconComposerAssets(destIconPackage, destIconsDir);
+    // Tauri runs actool itself for a .icon in bundle.icon and fails the whole
+    // build when actool errors, so only a precompiled Assets.car goes in; when
+    // that could not be built, the app ships with the .icns alone.
+    const bundleIcon = [];
+    if (compiledCar) {
+        logger.info('✼ Precompiled Assets.car from the Icon Composer package.');
+        bundleIcon.push('icons/Assets.car');
+    }
+    if (hasIcns) {
+        bundleIcon.push(`icons/${safeAppName}.icns`);
+    }
+    if (bundleIcon.length === 0) {
+        bundleIcon.push(`icons/${safeAppName}.icon`);
+    }
+    return { bundleIcon };
+}
+
 /**
  * Pure transform from CLI options to the window-config slice that gets
  * merged into pake.json. Exposed for snapshot testing so option drift
@@ -954,7 +1323,6 @@ function buildWindowConfigOverrides(options, platform = asSupportedPlatform(proc
         password_autosave: options.passwordAutosave,
         title: options.title,
         enable_wasm: options.wasm,
-        enable_drag_drop: options.enableDragDrop,
         start_to_tray: options.startToTray && options.showSystemTray,
         force_internal_navigation: options.forceInternalNavigation,
         internal_url_regex: options.internalUrlRegex,
@@ -1201,7 +1569,7 @@ async function mergeIcons(options, name, tauriConf, platform, safeAppName) {
             fileExt: '.icns',
             path: `icons/${safeAppName}.icns`,
             defaultIcon: 'icons/icon.icns',
-            message: 'macOS icon must be .icns type.',
+            message: 'macOS icon must be .icns or an Icon Composer .icon package.',
         },
     };
     const iconInfo = platformIconMap[platform];
@@ -1209,8 +1577,31 @@ async function mergeIcons(options, name, tauriConf, platform, safeAppName) {
     const exists = resolvedIconPath && (await fsExtra.pathExists(resolvedIconPath));
     if (exists) {
         let updateIconPath = true;
-        const customIconExt = path.extname(resolvedIconPath).toLowerCase();
-        if (customIconExt !== iconInfo.fileExt) {
+        let composerIconApplied = false;
+        const customIconExt = iconPathExtension(resolvedIconPath);
+        if (platform === 'darwin' && customIconExt === '.icon') {
+            if (!(await isMacOSIconComposerPackage(resolvedIconPath))) {
+                updateIconPath = false;
+                logger.warn(`✼ macOS .icon must be an Icon Composer package (a directory containing icon.json), but you gave ${resolvedIconPath}`);
+                tauriConf.bundle.icon = [iconInfo.defaultIcon];
+            }
+            else {
+                const destIconsDir = path.join(npmDirectory, 'src-tauri/icons');
+                const defaultIcnsPath = path.join(npmDirectory, 'src-tauri', iconInfo.defaultIcon);
+                const { bundleIcon } = await applyDarwinIconComposerPackage({
+                    sourceIconPath: resolvedIconPath,
+                    destIconsDir,
+                    safeAppName,
+                    defaultIcnsPath,
+                });
+                tauriConf.bundle.icon = bundleIcon;
+                // Assets.car is read from bundle.icon; copying it into resources too
+                // would store it twice. Keep the .icns resource the plain path ships.
+                tauriConf.bundle.resources = bundleIcon.filter((icon) => icon.endsWith('.icns'));
+                composerIconApplied = true;
+            }
+        }
+        else if (customIconExt !== iconInfo.fileExt) {
             updateIconPath = false;
             logger.warn(`✼ ${iconInfo.message}, but you give ${customIconExt}`);
             tauriConf.bundle.icon = [iconInfo.defaultIcon];
@@ -1236,11 +1627,13 @@ async function mergeIcons(options, name, tauriConf, platform, safeAppName) {
                 }
             }
         }
-        if (updateIconPath) {
-            tauriConf.bundle.icon = [iconInfo.path];
-        }
-        else {
-            logger.warn(`✼ Icon will remain as default.`);
+        if (!composerIconApplied) {
+            if (updateIconPath) {
+                tauriConf.bundle.icon = [iconInfo.path];
+            }
+            else {
+                logger.warn(`✼ Icon will remain as default.`);
+            }
         }
     }
     else {
@@ -1257,11 +1650,7 @@ async function injectCustomCode(options, tauriConf) {
     const { inject, proxyUrl, basicAuth, multiInstance, multiWindow, wasm } = options;
     const injectFilePath = path.join(npmDirectory, 'src-tauri/src/inject/custom.js');
     if (inject?.length > 0) {
-        const injectArray = Array.isArray(inject) ? inject : [inject];
-        if (!injectArray.every((item) => item.endsWith('.css') || item.endsWith('.js'))) {
-            logger.error('The injected file must be in either CSS or JS format.');
-            return;
-        }
+        const injectArray = validateInjectInput(Array.isArray(inject) ? inject : [inject]);
         const files = injectArray.map((filepath) => path.isAbsolute(filepath) ? filepath : path.join(process.cwd(), filepath));
         tauriConf.pake.inject = files;
         await combineFiles(files, injectFilePath);
@@ -1423,6 +1812,20 @@ function getBuildEnvironment() {
         MACOSX_DEPLOYMENT_TARGET: '14.0',
         PATH: buildPath,
     };
+}
+/**
+ * The release profile unwinds for macOS's sake: there Wry has to catch an
+ * exception WebKit raises for an answer to a request a closing or leaving page
+ * still had out, and it cannot under `panic = "abort"`, so the app quit.
+ * Windows and Linux have no such exception to hold, and unwinding made the
+ * Windows x64 binary 4.5 MB larger (11.9 to 16.4 MB), so their release builds
+ * keep abort. A value the user already set wins.
+ */
+function getPanicStrategyEnvironment(platform = process.platform) {
+    if (platform === 'darwin' || process.env.CARGO_PROFILE_RELEASE_PANIC) {
+        return {};
+    }
+    return { CARGO_PROFILE_RELEASE_PANIC: 'abort' };
 }
 /**
  * Build scripts and proc-macros compile for the rustup *host* toolchain, not
@@ -1782,6 +2185,7 @@ class BaseBuilder {
         const isWindowsGnuBuild = process.platform === 'win32' && this.options.windowsToolchain === 'gnu';
         let buildEnv = {
             ...(baseEnv ?? {}),
+            ...getPanicStrategyEnvironment(),
             ...(isWindowsGnuBuild ? getWindowsGnuBuildEnvironment() : {}),
             ...(process.env.NO_STRIP ? { NO_STRIP: process.env.NO_STRIP } : {}),
         };
@@ -2219,7 +2623,7 @@ class WinBuilder extends BaseBuilder {
             return;
         await this.recordArtifact(this.keptLoaderDllPath, 'dll');
         if (logSuccess) {
-            logger.success(`✔ ${WEBVIEW2_LOADER_DLL} copied beside it — keep them together`);
+            logger.success(`✔ ${WEBVIEW2_LOADER_DLL} copied beside it, keep them together`);
         }
     }
 }
@@ -2860,6 +3264,7 @@ const ICON_CONFIG = {
         'jpg',
         'webp',
         'icns',
+        'icon',
         'svg',
     ],
     transparentBackground: { r: 255, g: 255, b: 255, alpha: 0 },
@@ -3109,8 +3514,19 @@ async function isLinuxBundleIconReady(iconPath) {
 async function processIcon(iconPath, appName) {
     if (!iconPath || !appName)
         return iconPath;
+    const ext = iconPathExtension(iconPath);
+    if (ext === '.icon') {
+        if (!IS_WIN && !IS_LINUX) {
+            if (await isMacOSIconComposerPackage(iconPath)) {
+                return iconPath;
+            }
+            logger.warn('✼ --icon .icon must be an Icon Composer package (a directory containing icon.json).');
+            return null;
+        }
+        logger.warn('✼ Icon Composer .icon packages are only used on macOS. This platform will use a converted or default icon.');
+        return null;
+    }
     // Check if already in correct platform format
-    const ext = path.extname(iconPath).toLowerCase();
     const isCorrectFormat = (IS_WIN && ext === '.ico') ||
         (IS_LINUX && (await isLinuxBundleIconReady(iconPath))) ||
         (!IS_WIN && !IS_LINUX && ext === '.icns');
@@ -3170,6 +3586,10 @@ async function handleIcon(options, url) {
     // Handle custom icon (local file or remote URL)
     if (options.icon) {
         if (options.icon.startsWith('http')) {
+            if (isIconComposerUrl(options.icon)) {
+                logger.warn('✼ Icon Composer .icon packages cannot be downloaded from a URL; pass a local path. HTTP --icon is for ordinary images and .icns files.');
+                return '';
+            }
             const downloadedPath = await downloadIcon(options.icon);
             if (downloadedPath) {
                 const result = await processIcon(downloadedPath, options.name || '');
@@ -3181,6 +3601,9 @@ async function handleIcon(options, url) {
         // Local file path
         const resolvedPath = path.resolve(options.icon);
         const result = await processIcon(resolvedPath, options.name || '');
+        if (iconPathExtension(resolvedPath) === '.icon' && !result) {
+            return '';
+        }
         return result || resolvedPath;
     }
     // Check for existing local icon before downloading
@@ -3288,6 +3711,7 @@ async function tryResolveIconSource(source, domain, appName, downloadTimeout) {
             }
         }
         catch (error) {
+            throwIfBuildCancelled();
             if (error instanceof Error) {
                 const label = source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
                 logger.debug(`${label} ${iconUrl} failed: ${error.message}`);
@@ -3300,9 +3724,10 @@ async function tryResolveIconSource(source, domain, appName, downloadTimeout) {
  * Attempts to fetch favicon from website
  */
 async function tryGetFavicon(url, appName) {
+    let spinner;
     try {
         const domain = new URL(url).hostname;
-        const spinner = getSpinner(`Fetching icon from ${domain}...`);
+        spinner = getSpinner(`Fetching icon from ${domain}...`);
         const isCI = process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true';
         const downloadTimeout = isCI
             ? ICON_CONFIG.downloadTimeout.ci
@@ -3322,23 +3747,37 @@ async function tryGetFavicon(url, appName) {
         return null;
     }
     catch (error) {
+        throwIfBuildCancelled();
         if (error instanceof Error) {
             logger.warn(`Failed to fetch favicon: ${error.message}`);
         }
         return null;
+    }
+    finally {
+        spinner?.stop();
     }
 }
 /**
  * Downloads icon from URL
  */
 async function downloadIcon(iconUrl, showSpinner = true, customTimeout) {
+    if (isIconComposerUrl(iconUrl)) {
+        if (showSpinner) {
+            logger.warn('✼ Icon Composer .icon packages cannot be downloaded from a URL; pass a local path.');
+        }
+        return null;
+    }
+    throwIfBuildCancelled();
+    const buildSignal = getBuildCancellationSignal();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
         controller.abort();
     }, customTimeout || 10000);
     try {
         const response = await fetch(iconUrl, {
-            signal: controller.signal,
+            signal: buildSignal
+                ? AbortSignal.any([controller.signal, buildSignal])
+                : controller.signal,
         });
         if (!response.ok) {
             if (response.status === 404 && !showSpinner) {
@@ -3356,6 +3795,7 @@ async function downloadIcon(iconUrl, showSpinner = true, customTimeout) {
         return await saveIconFile(arrayBuffer, extension);
     }
     catch (error) {
+        throwIfBuildCancelled();
         if (showSpinner) {
             if (error instanceof Error && error.name === 'AbortError') {
                 logger.error('Icon download timed out!');
@@ -3380,60 +3820,6 @@ async function saveIconFile(iconData, extension) {
     const originalIconPath = path.join(tempPath, `icon.${extension}`);
     await fsExtra.outputFile(originalIconPath, buffer);
     return originalIconPath;
-}
-
-// Extracts the domain from a given URL.
-function getDomain(inputUrl) {
-    try {
-        const url = new URL(inputUrl);
-        // Use PSL to parse domain names.
-        const parsed = psl.parse(url.hostname);
-        // If domain is available, split it and return the SLD.
-        if ('domain' in parsed && parsed.domain) {
-            return parsed.domain.split('.')[0];
-        }
-        else {
-            return null;
-        }
-    }
-    catch (error) {
-        return null;
-    }
-}
-// Appends 'https://' protocol to the URL if not present.
-function appendProtocol(inputUrl) {
-    try {
-        new URL(inputUrl);
-        return inputUrl;
-    }
-    catch {
-        return `https://${inputUrl}`;
-    }
-}
-// Normalizes the URL by ensuring it has a protocol and is valid.
-function normalizeUrl(urlToNormalize) {
-    const urlWithProtocol = appendProtocol(urlToNormalize);
-    try {
-        new URL(urlWithProtocol);
-        return urlWithProtocol;
-    }
-    catch (err) {
-        throw new Error(`Your url "${urlWithProtocol}" is invalid: ${err.message}`);
-    }
-}
-// Compiles a comma-separated domain list into a regex source for
-// internal_url_regex. Each domain is escaped and matched against the URL host
-// and its subdomains so path or query text cannot accidentally opt a link in.
-// Returns '' for empty input.
-function safeDomainsToRegex(domains) {
-    const escaped = domains
-        .split(',')
-        .map((domain) => domain.trim().toLowerCase())
-        .filter(Boolean)
-        .map((domain) => domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return escaped.length
-        ? `^https?:\\/\\/(?:[^/?#@]+\\.)*(?:${escaped.join('|')})(?::\\d+)?(?:[/?#]|$)`
-        : '';
 }
 
 function resolveAppName(name, platform) {
@@ -3576,64 +3962,6 @@ const DEFAULT_PAKE_OPTIONS = {
     microphone: false,
 };
 
-function validateNumberInput(value) {
-    if (value.trim() === '') {
-        throw new InvalidArgumentError('Not a number.');
-    }
-    const parsedValue = Number(value);
-    if (!Number.isFinite(parsedValue)) {
-        throw new InvalidArgumentError('Not a number.');
-    }
-    if (parsedValue < 0) {
-        throw new InvalidArgumentError('Must not be negative.');
-    }
-    return parsedValue;
-}
-// Path-shaped input (./x, ../x, /x, ~/x, C:\x). A missing path must fail
-// loudly: appending https:// to "./typo" would otherwise produce a valid URL
-// like https://./typo and a silently broken app (worst case for agents).
-const PATH_LIKE_PATTERN = /^(\.{1,2}[\\/]|[\\/]|~[\\/]|[a-zA-Z]:[\\/])/;
-function validateUrlInput(url) {
-    const isFile = fs.existsSync(url);
-    if (!isFile) {
-        if (PATH_LIKE_PATTERN.test(url)) {
-            throw new InvalidArgumentError(`Local path "${url}" does not exist. Check the path, or pass a web URL instead.`);
-        }
-        try {
-            return normalizeUrl(url);
-        }
-        catch (error) {
-            if (error instanceof Error) {
-                throw new InvalidArgumentError(error.message);
-            }
-            throw error;
-        }
-    }
-    return url;
-}
-function validateDownloadDirInput(value) {
-    if (value === '')
-        return value;
-    const homeRelative = value.startsWith('~/') ? value.slice(2) : null;
-    const invalidHomePath = homeRelative !== null &&
-        (path.isAbsolute(homeRelative) ||
-            (process.platform === 'win32' &&
-                /^(?:[a-zA-Z]:|[\\/])/.test(homeRelative)));
-    if (invalidHomePath ||
-        value.includes('\0') ||
-        !(path.isAbsolute(value) || value === '~' || value.startsWith('~/')) ||
-        (process.platform === 'win32' &&
-            value !== '~' &&
-            !value.startsWith('~/') &&
-            !/^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(value))) {
-        throw new PakeError('Invalid download directory.', {
-            code: 'INVALID_INPUT',
-            hint: 'Use an absolute path or a quoted ~/path; relative paths are not supported.',
-        });
-    }
-    return value;
-}
-
 function getCliProgram() {
     const { green, yellow } = chalk;
     const logo = `${chalk.green(' ____       _')}
@@ -3650,7 +3978,7 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
         .argument('[url]', 'The web URL you want to package', validateUrlInput)
         .option('--name <string>', 'Application name')
         .addOption(new Option('--identifier <string>', 'Application identifier / bundle ID').hideHelp())
-        .option('--icon <string>', 'Application icon', DEFAULT_PAKE_OPTIONS.icon)
+        .option('--icon <string>', 'Application icon (.icns / .icon on macOS, .ico on Windows, .png on Linux)', DEFAULT_PAKE_OPTIONS.icon)
         .option('--width <number>', 'Window width', validateNumberInput, DEFAULT_PAKE_OPTIONS.width)
         .option('--height <number>', 'Window height', validateNumberInput, DEFAULT_PAKE_OPTIONS.height)
         .option('--use-local-file', 'Use local file packaging', DEFAULT_PAKE_OPTIONS.useLocalFile)
@@ -3733,7 +4061,7 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
         .addOption(new Option('--wasm', 'Enable WebAssembly support (Flutter Web, etc.)')
         .default(DEFAULT_PAKE_OPTIONS.wasm)
         .hideHelp())
-        .addOption(new Option('--enable-drag-drop', 'Enable drag and drop functionality')
+        .addOption(new Option('--enable-drag-drop', 'Deprecated and ignored: pages handle drag and drop by default')
         .default(DEFAULT_PAKE_OPTIONS.enableDragDrop)
         .hideHelp())
         .addOption(new Option('--keep-binary', 'Keep raw binary file alongside installer')
@@ -4030,6 +4358,7 @@ program.action(async (urlArg, options) => {
             }
         }
         validateDownloadDirInput(options.downloadDir);
+        options.inject = validateInjectInput(options.inject);
         if (!url) {
             if (jsonMode) {
                 throw new PakeError('No URL or local path to package.', {

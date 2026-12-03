@@ -48,6 +48,9 @@ function loadEventHelpers({
   const fullscreenCalls = [];
   const reloadCalls = [];
   const navigateCalls = [];
+  const invokeCalls = [];
+  const closeCalls = [];
+  const clipboardWrites = [];
   const body = createElement("body");
   body.appendChild = (child) => {
     body.children.push(child);
@@ -109,9 +112,10 @@ function loadEventHelpers({
         hide_title_bar: hideTitleBar,
         hide_window_decorations: hideWindowDecorations,
       },
-      __TAURI__: {
+      __PAKE_NATIVE__: {
         core: {
           invoke: (command, payload) => {
+            invokeCalls.push(command);
             if (command === "webview_navigate") {
               navigateCalls.push(payload?.action);
             }
@@ -121,6 +125,7 @@ function loadEventHelpers({
         window: {
           getCurrentWindow: () => ({
             startDragging: () => {},
+            close: () => closeCalls.push("close"),
             isFullscreen: () => Promise.resolve(isFullscreen),
             setFullscreen: (value) => {
               fullscreenCalls.push(value);
@@ -159,6 +164,9 @@ function loadEventHelpers({
     fullscreenCalls,
     reloadCalls,
     navigateCalls,
+    invokeCalls,
+    closeCalls,
+    clipboardWrites,
     get isFullscreen() {
       return isFullscreen;
     },
@@ -168,6 +176,12 @@ function loadEventHelpers({
 function getFullscreenShortcutHandler(context) {
   return context.eventListeners.keydown.find(
     ({ handler }) => handler.name === "handleWindowFullscreenShortcut",
+  ).handler;
+}
+
+function getWindowShortcutHandler(context) {
+  return context.eventListeners.keydown.find(
+    ({ handler }) => handler.name === "handleWindowShortcut",
   ).handler;
 }
 
@@ -226,6 +240,178 @@ describe("event fullscreen shortcuts", () => {
     // Native webview_navigate so blank error pages still reload.
     expect(context.navigateCalls).toEqual(["reload"]);
     expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  it("closes, quits and copies the address on Windows and Linux as the macOS menu does", () => {
+    const context = loadEventHelpers();
+    context.navigator.clipboard = {
+      writeText: (text) => {
+        context.clipboardWrites.push(text);
+        return Promise.resolve();
+      },
+    };
+    context.window.location = { href: "https://example.com/page" };
+    const handler = getWindowShortcutHandler(context);
+
+    handler(createKeyEvent("w", { ctrlKey: true }));
+    expect(context.closeCalls).toEqual(["close"]);
+
+    handler(createKeyEvent("q", { ctrlKey: true }));
+    expect(context.invokeCalls).toContain("quit_app");
+
+    handler(createKeyEvent("L", { ctrlKey: true }));
+    expect(context.clipboardWrites).toEqual(["https://example.com/page"]);
+
+    // Ctrl+Shift+W and friends belong to the page.
+    handler(createKeyEvent("w", { ctrlKey: true, shiftKey: true }));
+    expect(context.closeCalls).toEqual(["close"]);
+  });
+
+  it("goes back and forward on Alt+Left and Alt+Right on Windows and Linux", () => {
+    const context = loadEventHelpers();
+    const handler = getWindowShortcutHandler(context);
+
+    handler(createKeyEvent("ArrowLeft", { altKey: true }));
+    handler(createKeyEvent("ArrowRight", { altKey: true }));
+    handler(createKeyEvent("ArrowLeft", { altKey: true, shiftKey: true }));
+
+    expect(context.navigateCalls).toEqual(["back", "forward"]);
+  });
+
+  it("navigates home on Ctrl+Shift+H on Windows and Linux", () => {
+    const context = loadEventHelpers();
+    const handler = getWindowShortcutHandler(context);
+    const event = createKeyEvent("h", { ctrlKey: true, shiftKey: true });
+
+    handler(event);
+
+    expect(context.navigateCalls).toEqual(["home"]);
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  it("navigates home on Ctrl+Shift+H even when uppercase H is reported", () => {
+    const context = loadEventHelpers();
+    const handler = getWindowShortcutHandler(context);
+    const event = createKeyEvent("H", { ctrlKey: true, shiftKey: true });
+
+    handler(event);
+
+    expect(context.navigateCalls).toEqual(["home"]);
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  it("navigates home on Ctrl+Shift+H when an input element has focus", () => {
+    const context = loadEventHelpers();
+    const input = createElement("input");
+    context.document.activeElement = input;
+    const handler = getWindowShortcutHandler(context);
+    const event = createKeyEvent("h", {
+      ctrlKey: true,
+      shiftKey: true,
+      target: input,
+    });
+
+    handler(event);
+
+    expect(context.navigateCalls).toEqual(["home"]);
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  it("leaves Ctrl+Shift+H to a page that took it", () => {
+    const context = loadEventHelpers();
+    const handler = getWindowShortcutHandler(context);
+    const event = createKeyEvent("h", {
+      ctrlKey: true,
+      shiftKey: true,
+      defaultPrevented: true,
+    });
+
+    handler(event);
+
+    expect(context.navigateCalls).toEqual([]);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("does not go home on Ctrl+H or Ctrl+Shift+Alt+H", () => {
+    const context = loadEventHelpers();
+    const handler = getWindowShortcutHandler(context);
+
+    handler(createKeyEvent("h", { ctrlKey: true }));
+    handler(
+      createKeyEvent("h", { ctrlKey: true, shiftKey: true, altKey: true }),
+    );
+
+    expect(context.navigateCalls).toEqual([]);
+  });
+
+  it("leaves Ctrl+Shift+H alone in a window the page opened", () => {
+    const context = loadEventHelpers();
+    context.window.pakeConfig.page_popup = true;
+    const event = createKeyEvent("h", { ctrlKey: true, shiftKey: true });
+
+    getWindowShortcutHandler(context)(event);
+
+    expect(context.navigateCalls).toEqual([]);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("goes home by address from a page that has no IPC", async () => {
+    const press = async (config, platform) => {
+      const context = loadEventHelpers(platform ? { platform } : {});
+      Object.assign(context.window.pakeConfig, config);
+      context.window.location.href = "https://elsewhere.example/page";
+      context.window.__PAKE_NATIVE__.core.invoke = () =>
+        Promise.reject(new Error("not allowed"));
+      getWindowShortcutHandler(context)(
+        createKeyEvent("h", { ctrlKey: true, shiftKey: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return context.window.location.href;
+    };
+
+    expect(await press({ url: "https://example.com/", url_type: "web" })).toBe(
+      "https://example.com/",
+    );
+    // A local app's url is a file name: it must not resolve against the site.
+    expect(await press({ url: "launcher.html", url_type: "local" })).toMatch(
+      /^(http:\/\/tauri\.localhost|tauri:\/\/localhost)\/launcher\.html$/,
+    );
+    expect(
+      await press({ url: "launcher.html", url_type: "local" }, "Linux x86_64"),
+    ).toBe("tauri://localhost/launcher.html");
+  });
+
+  it("leaves the window shortcuts to the macOS menu", () => {
+    const context = loadEventHelpers({
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      platform: "MacIntel",
+    });
+    const handler = getWindowShortcutHandler(context);
+
+    handler(createKeyEvent("w", { ctrlKey: true }));
+    handler(createKeyEvent("ArrowLeft", { altKey: true }));
+
+    expect(context.closeCalls).toEqual([]);
+    expect(context.navigateCalls).toEqual([]);
+  });
+
+  it("leaves a window shortcut to a page that handled the key itself", () => {
+    const context = loadEventHelpers();
+    const handler = getWindowShortcutHandler(context);
+
+    // A web terminal takes Ctrl+W on keydown and prevents the default.
+    handler(createKeyEvent("w", { ctrlKey: true, defaultPrevented: true }));
+    handler(
+      createKeyEvent("ArrowLeft", { altKey: true, defaultPrevented: true }),
+    );
+    handler(createKeyEvent("w", { ctrlKey: true, repeat: true }));
+    // AltGr on European layouts reports Ctrl and Alt together.
+    handler(createKeyEvent("q", { ctrlKey: true, altKey: true }));
+
+    expect(context.closeCalls).toEqual([]);
+    expect(context.navigateCalls).toEqual([]);
+    expect(context.invokeCalls).not.toContain("quit_app");
   });
 
   it("keeps macOS scroll-to-edge shortcuts in the webview", () => {

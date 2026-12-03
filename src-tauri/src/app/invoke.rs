@@ -1,4 +1,4 @@
-use crate::app::navigation::{history_step, reload_window};
+use crate::app::navigation::{history_step, navigate_home, reload_window};
 use crate::app::notification::{self, NotificationOutcome, NotificationParams};
 use crate::app::window::MultiWindowState;
 use crate::util::{
@@ -91,7 +91,7 @@ pub struct DownloadFileParams {
 /// match what the page itself would request. Best-effort: missing cookies
 /// fall through to an anonymous request.
 fn cookie_header_for_url(window: &WebviewWindow, url: &Url) -> Option<HeaderValue> {
-    // Wry 0.54 compares Cookie.domain to Url.domain, which is None for IPs
+    // Wry (through 0.57) compares Cookie.domain to Url.domain, which is None for IPs
     // on macOS. Read this window's store only for that broken branch.
     #[cfg(target_os = "macos")]
     let cookies = if url.host_str().is_some_and(|host| {
@@ -320,7 +320,10 @@ pub async fn download_file(
     let path_str = output_path.to_str().ok_or("Invalid output path")?;
 
     let url = Url::from_str(&params.url).map_err(|e| format!("Invalid URL: {}", e))?;
-    let page_url = trusted_page_url(params.page_url.as_deref(), window.url().ok().as_ref());
+    let page_url = trusted_page_url(
+        params.page_url.as_deref(),
+        crate::app::window::page_url(&window).as_ref(),
+    );
 
     let response = match download_client() {
         Ok(client) => {
@@ -397,9 +400,10 @@ pub async fn download_file(
                 return Err(error);
             }
 
-            show_toast(
+            crate::util::show_download_finished(
                 &window,
-                &get_download_message_with_lang(MessageType::Success, params.language.clone()),
+                Some(std::path::PathBuf::from(&file_path)),
+                params.language.clone(),
             );
             Ok(())
         }
@@ -485,7 +489,27 @@ pub fn set_title_bar_color(
             .as_ref()
             .window()
             .set_background_color(Some(tauri::window::Color(red, green, blue, 255)))
-            .map_err(|e| format!("Failed to set the title bar color: {}", e))
+            .map_err(|e| format!("Failed to set the title bar color: {}", e))?;
+        // Remember the main window's color for the next launch; failing to
+        // save it costs only that first frame, so it never fails the call.
+        if window.label() == "pake" {
+            let saved = window
+                .app_handle()
+                .path()
+                .app_data_dir()
+                .map_err(|e| e.to_string())
+                .and_then(|directory| {
+                    crate::util::write_title_bar_color(
+                        &directory.join(crate::app::window::TITLE_BAR_COLOR_FILE),
+                        (red, green, blue),
+                    )
+                    .map_err(|e| e.to_string())
+                });
+            if let Err(error) = saved {
+                eprintln!("[Pake] Could not remember the title bar color: {error}");
+            }
+        }
+        Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -524,8 +548,12 @@ pub fn webview_navigate(window: WebviewWindow, action: String) -> Result<(), Str
             history_step(&window, false);
             Ok(())
         }
+        "home" => {
+            navigate_home(&window);
+            Ok(())
+        }
         other => Err(format!(
-            "Unknown webview_navigate action '{other}' (expected reload|back|forward)"
+            "Unknown webview_navigate action '{other}' (expected reload|back|forward|home)"
         )),
     }
 }
@@ -944,6 +972,34 @@ pub async fn install_update(
         let _ = (&app, &package, &failure_toast);
         Err("In-app updates are only supported on Windows and macOS".into())
     }
+}
+
+/// Shows the last finished download in the file manager, for a click on its toast.
+#[command]
+pub fn reveal_download(app: AppHandle) -> Result<(), String> {
+    let path = app
+        .try_state::<crate::util::LastDownload>()
+        .and_then(|last| last.0.lock().ok().and_then(|slot| slot.clone()))
+        .ok_or_else(|| "No finished download to show".to_string())?;
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|error| error.to_string())
+}
+
+/// Quit for the injected Ctrl+Q on Windows and Linux, which have no app menu to carry it.
+/// Saves the window state with the same flags as the tray's Quit.
+#[command]
+pub fn quit_app(app: AppHandle) {
+    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+
+    let fullscreen = app
+        .try_state::<crate::app::window::MultiWindowState>()
+        .is_some_and(|state| state.pake_config.windows[0].fullscreen);
+    let flags = if fullscreen {
+        StateFlags::all()
+    } else {
+        StateFlags::all() & !StateFlags::FULLSCREEN
+    };
+    let _ = app.save_window_state(flags);
+    app.exit(0);
 }
 
 #[cfg(test)]

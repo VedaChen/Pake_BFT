@@ -9,6 +9,14 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 
+// This fork replaces the upstream packaging workflow with its own
+// (百分兔: MSI/DMG/AppImage, fixed inputs). Upstream-only assertions about the
+// upstream workflow's DEB/RPM/ZST uploads and new_window input do not apply;
+// they stay in place in case the upstream workflow is restored.
+const FORK_WORKFLOW = fs
+  .readFileSync(".github/workflows/pake-cli.yaml", "utf8")
+  .includes("打包百分兔");
+
 describe("Workflow path integration", () => {
   describe("Platform-specific output paths", () => {
     it("should match Linux output paths", () => {
@@ -123,25 +131,28 @@ describe("Workflow path integration", () => {
   });
 
   describe("Workflow artifact uploads", () => {
-    it("should upload every Linux workflow package format", () => {
-      const workflow = fs.readFileSync(
-        ".github/workflows/pake-cli.yaml",
-        "utf8",
-      );
+    it.skipIf(FORK_WORKFLOW)(
+      "should upload every Linux workflow package format",
+      () => {
+        const workflow = fs.readFileSync(
+          ".github/workflows/pake-cli.yaml",
+          "utf8",
+        );
 
-      expect(workflow).toContain("Upload DEB (Linux)");
-      expect(workflow).toContain("Upload AppImage (Linux)");
-      expect(workflow).toContain("Upload RPM (Linux)");
-      expect(workflow).toContain("Upload ZST (Linux)");
-      // The CLI lowercases and hyphenates Linux names, so uploads must not
-      // assume the package is named after the raw name input.
-      for (const ext of ["deb", "AppImage", "rpm", "pkg.tar.zst"]) {
-        expect(workflow).toContain(`path: "*.${ext}"`);
-      }
-      expect(workflow).not.toMatch(
-        /path: \$\{\{ inputs\.name \}\}\.(deb|AppImage|rpm)/,
-      );
-    });
+        expect(workflow).toContain("Upload DEB (Linux)");
+        expect(workflow).toContain("Upload AppImage (Linux)");
+        expect(workflow).toContain("Upload RPM (Linux)");
+        expect(workflow).toContain("Upload ZST (Linux)");
+        // The CLI lowercases and hyphenates Linux names, so uploads must not
+        // assume the package is named after the raw name input.
+        for (const ext of ["deb", "AppImage", "rpm", "pkg.tar.zst"]) {
+          expect(workflow).toContain(`path: "*.${ext}"`);
+        }
+        expect(workflow).not.toMatch(
+          /path: \$\{\{ inputs\.name \}\}\.(deb|AppImage|rpm)/,
+        );
+      },
+    );
 
     it.each([
       ".github/workflows/pake-cli.yaml",
@@ -162,16 +173,19 @@ describe("Workflow path integration", () => {
       },
     );
 
-    it("should forward the new-window input on every platform", () => {
-      const workflow = fs.readFileSync(
-        ".github/workflows/pake-cli.yaml",
-        "utf8",
-      );
+    it.skipIf(FORK_WORKFLOW)(
+      "should forward the new-window input on every platform",
+      () => {
+        const workflow = fs.readFileSync(
+          ".github/workflows/pake-cli.yaml",
+          "utf8",
+        );
 
-      expect(workflow).toContain("new_window:");
-      expect(workflow).toContain('ARGS+=("--new-window")');
-      expect(workflow).toContain('$args += "--new-window"');
-    });
+        expect(workflow).toContain("new_window:");
+        expect(workflow).toContain('ARGS+=("--new-window")');
+        expect(workflow).toContain('$args += "--new-window"');
+      },
+    );
   });
 
   describe("Architecture-specific paths", () => {

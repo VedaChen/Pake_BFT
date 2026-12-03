@@ -16,6 +16,8 @@ fn main() {
             "set_title_bar_color",
             "app_info",
             "install_update",
+            "quit_app",
+            "reveal_download",
         ]),
     ))
     .expect("Failed to build Pake permissions")

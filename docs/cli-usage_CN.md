@@ -36,7 +36,7 @@ source ~/.bashrc
 
 **前置条件：**
 
-- Node.js ≥20.9.0
+- Node.js ≥22.12.0
 - Rust ≥1.85.0（缺失时会提示安装，非交互或 `--json` 模式下直接报 `ENV_MISSING` 错误）
 - **macOS/Linux**：`curl`、`wget`、`file` 和 `tar`（用于依赖管理）
 
@@ -126,9 +126,13 @@ pake ./dist --name MyTool
 
 支持本地或远程文件，自动转换为平台所需格式：
 
-- macOS：`.icns` 格式
+- macOS：`.icns` 格式，或本地的 Icon Composer `.icon` 包（目录内需有 `icon.json`）
 - Windows：`.ico` 格式
 - Linux：`.png` 格式
+
+传入 `.icon` 时，请在同目录放一个同名的 `.icns`，给 macOS 26 以下的系统做回退；没有的话会用 Pake 自带的默认 `icon.icns`。`.icon` 只能是本地包，不能通过 URL 下载。编译 Liquid Glass 外观需要打包机器上有 Xcode 26+（`actool` 主版本不低于 26）；找不到或版本过低时，会给出警告并使用 `.icns` 回退。
+
+在部分 Xcode 27 环境里，Tauri 打包时自己调用 `actool` 可能失败（tauri-apps/tauri#15315、#16386），所以 Pake 会先自行编译 `Assets.car`（关闭 stdin），再把编译好的文件交给 Tauri，编译失败时只用 `.icns` 继续打包。
 
 ```shell
 --icon <path>
@@ -140,6 +144,7 @@ pake https://github.com --name GitHub
 # 使用自定义图标
 --icon ./my-icon.png
 --icon https://cdn.tw93.fun/pake/weekly.icns  # 远程图标（.icns 适用于 macOS）
+--icon ./AppIcon.icon                         # 本地 Icon Composer 包（macOS）
 ```
 
 #### [width]
@@ -290,7 +295,7 @@ pake https://github.com --name GitHub
 
 #### [safe-domain]
 
-把指定域名及其子域名保留在应用内打开，便于处理企业 SSO 登录与授权跳转（如 Slack 搭配 Okta）。Pake 会把这个列表编译成 `internal_url_regex`；若同时传入 `--internal-url-regex`，则以显式正则为准。
+把指定域名及其子域名保留在应用内打开，便于处理企业 SSO 登录与授权跳转（如 Slack 搭配 Okta）。Pake 会把这个列表编译成 `internal_url_regex`；若同时传入 `--internal-url-regex`，则以显式正则为准。这个列表会替换掉默认的同域规则，所以应用自己的域名也要写进去，只写 `okta.com` 的话，应用自己站点上的链接会跑到浏览器里打开。
 
 `--safe-domain` 仅匹配 URL Host，不会因路径或 Query 参数中包含域名而发生误判。
 
@@ -392,7 +397,7 @@ pake https://github.com --name GitHub --no-bundle
 
 #### [user-agent]
 
-自定义浏览器 User-Agent 请求头，默认为空。
+自定义浏览器 User-Agent 请求头。不传时应用发送平台默认值，macOS 和 Linux 上是 Safari 字符串，Windows 上是 Chrome 字符串。
 
 ```shell
 --user-agent <string>
@@ -487,17 +492,6 @@ pake https://www.rememberthemilk.com --name RememberTheMilk --no-restore-last-ur
 pake https://flutter.dev --name FlutterApp --wasm
 ```
 
-#### [enable-drag-drop]
-
-启用原生拖拽支持，默认为 `false`，支持网页内元素拖拽排序及文件拖入上传等交互。
-
-```shell
---enable-drag-drop
-
-# 示例：打包需要拖拽交互的应用
-pake https://planka.example.com --name PlankApp --enable-drag-drop
-```
-
 #### [keep-binary]
 
 构建后保留免安装的独立运行文件，默认为 `false`，除各平台标准安装包外，还会在当前目录额外输出二进制（Unix 为 `AppName-binary`，Windows 为 `AppName.exe`），使用 `--windows-toolchain gnu` 时同步输出 `WebView2Loader.dll`。
@@ -572,7 +566,7 @@ pake https://chat.example.com --name ChatApp --multi-instance
 
 启用后，如果应用已在运行，再次启动会新开一个窗口，而不是仅聚焦已有窗口。
 
-在 macOS 上，通过 Cmd+N 打开的附加窗口会自动加入应用的原生标签页组；网页认证和 `window.open` 弹窗仍保持独立。
+在 macOS 上，通过 Cmd+N 打开的附加窗口会自动加入应用的原生标签页组，`window.open` 弹窗不进这个标签页组。在 macOS 和 Linux 上，除 Sign in with Apple 之外的登录弹窗会在当前窗口打开。
 
 此选项可优化弹窗授权体验，但无法绕过提供方自身的策略限制（部分提供方如 Google 仍可能拒绝在嵌入式 WebView 中登录）。
 
@@ -704,7 +698,7 @@ Linux 多 target 构建（如 `--targets deb,appimage`）时，若单个 target 
 
 #### [new-window]
 
-允许网页唤起新窗口（如 OAuth 登录弹窗、新标签页或会话窗口），有助于需要弹出授权窗口的站点，但能否在应用内完成登录仍取决于目标服务方的安全策略（部分服务商如 Google 可能会主动限制在嵌入式 WebView 中授权）。
+允许网页唤起新窗口（如 OAuth 登录弹窗、新标签页或会话窗口），有助于需要弹出授权窗口的站点，但能否在应用内完成登录仍取决于目标服务方的安全策略（部分服务商如 Google 可能会主动限制在嵌入式 WebView 中授权）。不加时，要求新窗口的链接和 `window.open` 会在当前窗口里打开。
 
 ```shell
 --new-window

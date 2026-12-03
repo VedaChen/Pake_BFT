@@ -65,7 +65,7 @@ rustc --version
 A development environment needs:
 
 - Rust ≥1.85.0 (check with `rustc --version`)
-- Node.js ≥20.9.0 (check with `node --version`)
+- Node.js ≥22.12.0 (check with `node --version`)
 
 See [Prerequisites](advanced-usage.md#prerequisites) for the full list.
 
@@ -199,7 +199,7 @@ docker run --rm --privileged \
   https://example.com --name MyApp --targets appimage
 ```
 
-> **Tip:** The generated AppImage may be owned by root. Run `sudo chown $(id -nu):$(id -ng) ./output/MyApp.AppImage` afterwards.
+> **Tip:** The generated AppImage may be owned by root. Run `sudo chown $(id -nu):$(id -ng) ./output/myapp.AppImage` afterwards.
 
 **Why This Happens:**
 
@@ -229,7 +229,7 @@ This is an upstream Tauri bundler limitation ([tauri-apps/tauri#5292](https://gi
 pake https://example.com --name MyApp --targets zst
 ```
 
-This produces a pacman package (`*.pkg.tar.zst`) that installs to system paths, so WebKit resolves its helper processes natively and there is no relocation problem. Install it with `sudo pacman -U MyApp-*.pkg.tar.zst`.
+This produces a pacman package (`*.pkg.tar.zst`) that installs to system paths, so WebKit resolves its helper processes natively and there is no relocation problem. Install it with `sudo pacman -U myapp-*.pkg.tar.zst`.
 
 **Solution 2: Build the AppImage in Docker (Debian-based)**
 
@@ -248,7 +248,7 @@ docker run --rm --privileged \
 Extract it, add the missing symlink, then launch the inner `AppRun`:
 
 ```bash
-./MyApp.AppImage --appimage-extract
+./myapp.AppImage --appimage-extract
 cd squashfs-root
 mkdir -p lib && ln -s ../usr/lib/webkit2gtk-4.1 lib/webkit2gtk-4.1
 ./AppRun
@@ -261,13 +261,13 @@ On some pure Wayland compositors, especially niri, the AppImage can open but pag
 Pake automatically avoids the conservative WebKit rendering flags in niri sessions. To force the same native WebKit path manually, launch the app with:
 
 ```bash
-PAKE_LINUX_WEBKIT_SAFE_MODE=0 ./MyApp.AppImage
+PAKE_LINUX_WEBKIT_SAFE_MODE=0 ./myapp.AppImage
 ```
 
 If your system shows a blank window instead, re-enable the conservative WebKit workaround:
 
 ```bash
-PAKE_LINUX_WEBKIT_SAFE_MODE=1 ./MyApp.AppImage
+PAKE_LINUX_WEBKIT_SAFE_MODE=1 ./myapp.AppImage
 ```
 
 **Why This Happens:**
@@ -387,13 +387,14 @@ Custom icon doesn't appear or shows default icon.
 
 Ensure you're using the correct icon format for your platform:
 
-- **macOS**: `.icns` format
+- **macOS**: `.icns`, or a local Icon Composer `.icon` package. If you pass a `.icon`, include a sibling `.icns` of the same basename for macOS versions before 26. Compiling the appearance variants needs Xcode 26+ (`actool`). If `actool` is missing, too old, or fails (see tauri-apps/tauri#15315 and #16386 on Xcode 27), the `.icns` fallback is used.
 - **Windows**: `.ico` format
 - **Linux**: `.png` format
 
 ```bash
 # macOS
 pake https://example.com --icon ./icon.icns
+pake https://example.com --icon ./AppIcon.icon
 
 # Windows
 pake https://example.com --icon ./icon.ico
@@ -402,7 +403,7 @@ pake https://example.com --icon ./icon.ico
 pake https://example.com --icon ./icon.png
 ```
 
-Pake can automatically convert icons, but providing the correct format is more reliable.
+Pake can automatically convert ordinary image files, but providing the correct format is more reliable. An Icon Composer `.icon` cannot be converted from a PNG and cannot be downloaded from a URL.
 
 ### Website Features Not Working (Login, Upload, etc.)
 
@@ -455,9 +456,9 @@ This is usually due to web compatibility issues. Try:
 
    Some authentication providers, especially Google, may block sign-in inside embedded webviews. Because Pake packages sites into a desktop webview, Google properties or sites that rely on Google OAuth may still fail to sign in even when `--new-window` or `--multi-window` is enabled. This is provider policy, not a packaging bug, so use the normal browser, a browser-installed app, or a native desktop client for those sites.
 
-   Pake keeps **Sign in with Apple** popup flows (e.g. Yelp, Upwork) on the native popup path so Apple's callback can return to the opener page. On macOS and Linux, other sign-in popups open in the current window instead, because the WebKit webview there can crash on them or drop them silently; on Windows they stay popups.
+   When a site signs in through a popup with a size of its own (the Google button on TikTok, Notion and X, or Sign in with Apple on Yelp and Upwork), Pake on macOS and Windows opens that popup as a separate window, so it can hand the result back to the page that opened it and close itself, with or without `--new-window`. A sign-in the site opens as a link, or as a `window.open` with no size, continues in the current window on macOS and Linux, and so does every sign-in popup on Linux for now.
 
-   Passkeys and Touch ID sign-in are not available in Pake apps on macOS, because the system only offers them to browsers and to apps tied to the site's domain. Sign in with a password and a two-factor code instead.
+   On macOS a Pake app keeps its own passkeys in the Mac's Secure Enclave and signs in with Touch ID, or with the login password on a Mac without it. They stay in that app on that Mac, so a passkey saved in iCloud Keychain or on an iPhone is not offered: sign in another way once, then add a passkey in the site's settings. This needs Apple silicon or an Intel Mac with a T2 chip. An app made with `--incognito` or `--ignore-certificate-errors` keeps none, and signing in by scanning a QR code with a phone is not supported yet.
 
 5. **WeChat Web login environment error**
 

@@ -46,6 +46,8 @@ document.addEventListener("keydown", (e) => {
 
 ### 下载失败通知
 
+下载状态也会直接显示在窗口里，右下角会弹出一条短提示，告诉你开始下载、已保存到下载目录、下载失败或者下载目录无法使用，大约三秒后淡出，语言跟着系统走，中文或英文。服务器返回非 2xx 状态的下载会提示失败，不会当成成功保存。
+
 下载失败时 Pake 会弹出通知，语言自动匹配系统与浏览器（中文或英文），覆盖常规 HTTP(S)、Data URI（base64 编码文件）、Blob URL（动态生成的文件）和右键菜单发起的下载，授予通知权限后使用原生系统通知，没有权限时降级到控制台日志。要启用通知，在注入的 JavaScript 中请求权限：
 
 ```javascript
@@ -69,6 +71,8 @@ window.__TAURI__.core.invoke("handle_scroll", {
   scrollX: window.scrollX,
 });
 ```
+
+`window.__TAURI__` 只留给你自己的代码，打包的本地页面里一直有，用 `--inject` 注入的脚本里写到它时也有，提供页面有权限调用的那部分，`core.invoke`、`shell.open` 和 `window.getCurrentWindow()` 的 `close`、`minimize`、`maximize`、`toggleMaximize`、`setResizable`、`startDragging`、`isFullscreen`、`setFullscreen`、`theme`。打包的网站看不到这个对象，因为 DeepSeek 等网站会把它当成非官方客户端并弹出提示。
 
 **容器端（Rust）：**
 
@@ -159,7 +163,7 @@ pake https://github.com --name "GitHub Work" --identifier com.example.github.wor
 │   │   ├── app/           # 核心模块（窗口、菜单、快捷键等）
 │   │   ├── inject/        # 网页注入脚本（CSS、JS、事件监听）
 │   │   └── lib.rs         # 应用入口
-│   ├── icons/             # macOS 图标 (.icns)
+│   ├── icons/             # macOS 图标 (.icns、Icon Composer .icon)
 │   ├── png/               # Windows/Linux 图标 (.ico, .png)
 │   ├── pake.json          # 运行时配置模板
 │   └── tauri.*.conf.json  # 平台特定配置
@@ -171,7 +175,7 @@ pake https://github.com --name "GitHub Work" --identifier com.example.github.wor
 
 ### 前置条件
 
-- Node.js ≥22（推荐 LTS，最低 ≥20.9.0）
+- Node.js ≥22.12.0
 - Rust ≥1.85.0（推荐稳定版）
 
 #### 平台特定要求

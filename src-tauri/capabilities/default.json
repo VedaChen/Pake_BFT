@@ -17,6 +17,8 @@
     "allow-set-title-bar-color",
     "allow-app-info",
     "allow-install-update",
+    "allow-quit-app",
+    "allow-reveal-download",
     "shell:allow-open",
     "core:window:allow-theme",
     "core:window:allow-start-dragging",
