@@ -711,6 +711,9 @@ jobs:
           }
           EOF
           cat > "bft/下载链接.txt" <<EOF
+          1 将zip内所有内容放到 /home/tiku/webApp/dist/download 下
+          2 放好之后，复制下面内容给运营：
+
           Windows x64: $BASE/$win64
 
           Windows arm64: $BASE/$winarm
@@ -789,6 +792,9 @@ jobs:
           }
           EOF
           cat > "bft/下载链接.txt" <<EOF
+          1 将zip内所有内容放到 /home/tiku/webApp/dist/download 下
+          2 放好之后，复制下面内容给运营：
+
           Windows x64: $BASE/$win64
 
           Windows arm64: $BASE/$winarm
