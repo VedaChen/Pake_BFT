@@ -105,6 +105,16 @@ Pake uses official npm and Rust sources by default. CN mirrors are explicit opt-
 - If an install fails against a CN mirror, retry the same install command to separate network availability from a product regression.
 - `bin/utils/mirror.ts` and `bin/builders/BaseBuilder.ts` own this behavior; keep docs and tests aligned when changing it.
 
+## BFT App Packaging (`.github/workflows/pake-cli.yaml`)
+
+This fork packages the BFT app from `main` by manual dispatch only. An agent driving a packaging run must follow this order:
+
+1. **Pick the version from the live download manifest, never from GitHub Releases.** Fetch `https://sc.baifentu.net/web_app/download/latest.json` and take the highest `version` across all platform entries. The `prepare` job rejects any `app_version` that is not strictly higher than that maximum and fails within seconds. GitHub Releases lag the manifest: releases showed v1.1.60 while the manifest was already at 1.1.63, and dispatching 1.1.61 failed the gate.
+2. **Dispatch** on `main` with `app_version` set to a version above that maximum (`gh workflow run pake-cli.yaml --ref main -f app_version=X.Y.Z`, or the Actions dispatch API). `merge_artifact` and `publish_release` default to `true`.
+3. **Outputs**: a GitHub Release `v<version>` carrying the five installers plus one aggregate `baifentu-installers-v<version>.zip`. The zip unpacks to a `bft/` folder with the installers, a regenerated `latest.json`, and a links txt whose header says where to deploy (copy the folder contents to `/home/tiku/webApp/dist/download`, then send the links in the txt to operations). Installer names: `prod_slim_windows64_v<version>_baifentu.msi`, `prod_slim_windowsarm64_v<version>_baifentu.msi`, `prod_slim_macos64_v<version>_baifentu.dmg`, `prod_slim_macosarm64_v<version>_baifentu.dmg`, `baifentu-linux-x64-v<version>.AppImage`.
+4. **Dispatch mechanics**: a run uses the workflow file as of dispatch time, so a workflow change takes effect only on the next dispatch. The concurrency group cancels an earlier queued or running dispatch on the same ref when a new one starts. Never dispatch the same version twice: the gate still passes, but `gh release create` fails at the end because the tag already exists.
+5. **Caching already exists**: `setup-env` in build mode restores the pnpm cache and `swatinem/rust-cache` (shared key per OS). Do not add a second rust-cache step to the build job; two cache steps managing `src-tauri/target` conflict.
+
 ## Issue Closeout After a Fix
 
 Default loop for a fixed user-reported CLI bug: ship the fix as an npm patch release first, then reply to the reporter with the concrete upgrade command (`npm install -g pake-cli@latest`, or `pake-cli@X.Y.Z` when `latest` may point elsewhere), then close the issue noting it can be reopened if the problem persists. Do not reply "fixed" pointing at an unreleased commit; the npm registry must return the fix version first. The publish itself follows the authorization rule in Release Workflow above.
