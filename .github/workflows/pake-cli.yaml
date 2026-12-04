@@ -703,6 +703,14 @@ jobs:
           echo "collected $count non-empty artifacts"
           test "$count" -gt 0
 
+      - name: Create all-in-one zip
+        run: |
+          set -e
+          zip_name="baifentu-installers-v${{ env.APP_VERSION }}.zip"
+          (cd installers && zip -9 -r "$GITHUB_WORKSPACE/$zip_name" .)
+          ls -lh "$zip_name"
+          echo "ALL_IN_ONE_ZIP=$zip_name" >> "$GITHUB_ENV"
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -714,7 +722,8 @@ jobs:
             --notes "自动构建产物（正式 · slim · 全屏）
             - Windows x64 / arm64
             - macOS arm64 / x64
-            - Linux x64 AppImage"
+            - Linux x64 AppImage
+            - 全部安装包一个压缩包：${{ env.ALL_IN_ONE_ZIP }}（下载这一个 zip，解压即得全部安装包）"
           for f in installers/*; do
             for attempt in 1 2 3; do
               if gh release upload "v${{ env.APP_VERSION }}" "$f" --repo "$GITHUB_REPOSITORY" --clobber; then
@@ -724,4 +733,12 @@ jobs:
               sleep 15
               if [ "$attempt" = 3 ]; then exit 1; fi
             done
+          done
+          for attempt in 1 2 3; do
+            if gh release upload "v${{ env.APP_VERSION }}" "${{ env.ALL_IN_ONE_ZIP }}" --repo "$GITHUB_REPOSITORY" --clobber; then
+              break
+            fi
+            echo "upload failed for ${{ env.ALL_IN_ONE_ZIP }} (attempt $attempt), retrying in 15s"
+            sleep 15
+            if [ "$attempt" = 3 ]; then exit 1; fi
           done
