@@ -674,10 +674,59 @@ jobs:
           echo "collected $count non-empty artifacts"
           test "$count" -gt 0
 
+      - name: Build bundle (bft folder with latest.json and links txt)
+        run: |
+          set -e
+          VER="${{ env.APP_VERSION }}"
+          BASE="https://sc.baifentu.net/web_app/download"
+          mkdir -p bft
+          cp installers/* bft/
+          win64=$(basename "$(ls bft/*_windows64_*.msi | head -1)")
+          winarm=$(basename "$(ls bft/*_windowsarm64_*.msi | head -1)")
+          mac64=$(basename "$(ls bft/*_macos64_*.dmg | head -1)")
+          macarm=$(basename "$(ls bft/*_macosarm64_*.dmg | head -1)")
+          linux=$(basename "$(ls bft/*-linux-*.AppImage | head -1)")
+          cat > bft/latest.json <<EOF
+          {
+            "windows-x64": {
+              "version": "$VER",
+              "url": "$BASE/$win64"
+            },
+            "windows-arm64": {
+              "version": "$VER",
+              "url": "$BASE/$winarm"
+            },
+            "macos-x64": {
+              "version": "$VER",
+              "url": "$BASE/$mac64"
+            },
+            "macos-arm64": {
+              "version": "$VER",
+              "url": "$BASE/$macarm"
+            },
+            "linux-x64": {
+              "version": "$VER",
+              "url": "$BASE/$linux"
+            }
+          }
+          EOF
+          cat > "bft/下载链接.txt" <<EOF
+          Windows x64: $BASE/$win64
+
+          Windows arm64: $BASE/$winarm
+
+          macOS x64: $BASE/$mac64
+
+          macOS arm64: $BASE/$macarm
+
+          Linux x64: $BASE/$linux
+          EOF
+          ls -lh bft
+
       - uses: actions/upload-artifact@v6
         with:
           name: baifentu-installers-v${{ env.APP_VERSION }}
-          path: installers/*
+          path: bft
           retention-days: 3
 
   release:
@@ -703,11 +752,60 @@ jobs:
           echo "collected $count non-empty artifacts"
           test "$count" -gt 0
 
+      - name: Build bundle (bft folder with latest.json and links txt)
+        run: |
+          set -e
+          VER="${{ env.APP_VERSION }}"
+          BASE="https://sc.baifentu.net/web_app/download"
+          mkdir -p bft
+          cp installers/* bft/
+          win64=$(basename "$(ls bft/*_windows64_*.msi | head -1)")
+          winarm=$(basename "$(ls bft/*_windowsarm64_*.msi | head -1)")
+          mac64=$(basename "$(ls bft/*_macos64_*.dmg | head -1)")
+          macarm=$(basename "$(ls bft/*_macosarm64_*.dmg | head -1)")
+          linux=$(basename "$(ls bft/*-linux-*.AppImage | head -1)")
+          cat > bft/latest.json <<EOF
+          {
+            "windows-x64": {
+              "version": "$VER",
+              "url": "$BASE/$win64"
+            },
+            "windows-arm64": {
+              "version": "$VER",
+              "url": "$BASE/$winarm"
+            },
+            "macos-x64": {
+              "version": "$VER",
+              "url": "$BASE/$mac64"
+            },
+            "macos-arm64": {
+              "version": "$VER",
+              "url": "$BASE/$macarm"
+            },
+            "linux-x64": {
+              "version": "$VER",
+              "url": "$BASE/$linux"
+            }
+          }
+          EOF
+          cat > "bft/下载链接.txt" <<EOF
+          Windows x64: $BASE/$win64
+
+          Windows arm64: $BASE/$winarm
+
+          macOS x64: $BASE/$mac64
+
+          macOS arm64: $BASE/$macarm
+
+          Linux x64: $BASE/$linux
+          EOF
+          ls -lh bft
+
       - name: Create all-in-one zip
         run: |
           set -e
           zip_name="baifentu-installers-v${{ env.APP_VERSION }}.zip"
-          (cd installers && zip -9 -r "$GITHUB_WORKSPACE/$zip_name" .)
+          zip -9 -r "$zip_name" bft
           ls -lh "$zip_name"
           echo "ALL_IN_ONE_ZIP=$zip_name" >> "$GITHUB_ENV"
 
@@ -723,7 +821,7 @@ jobs:
             - Windows x64 / arm64
             - macOS arm64 / x64
             - Linux x64 AppImage
-            - 全部安装包一个压缩包：${{ env.ALL_IN_ONE_ZIP }}（下载这一个 zip，解压即得全部安装包）"
+            - 全部安装包一个压缩包：${{ env.ALL_IN_ONE_ZIP }}（下载这一个 zip，解压得到 bft 文件夹：全部安装包 + latest.json + 下载链接.txt）"
           for f in installers/*; do
             for attempt in 1 2 3; do
               if gh release upload "v${{ env.APP_VERSION }}" "$f" --repo "$GITHUB_REPOSITORY" --clobber; then
