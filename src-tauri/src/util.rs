@@ -559,7 +559,7 @@ pub fn check_file_or_append(file_path: &str) -> String {
 
 /// Whether a window enters full screen as it is shown: only when the app is set to
 /// start in full screen, only on the window's first show, and not when it already is.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub fn enters_fullscreen_on_show(configured: bool, first_show: bool, fullscreen_now: bool) -> bool {
     configured && first_show && !fullscreen_now
 }

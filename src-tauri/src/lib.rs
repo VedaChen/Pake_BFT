@@ -27,7 +27,7 @@ const WEBKIT_DMABUF_RENDERER_FORCE_SHM: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM
 #[cfg(target_os = "linux")]
 const GDK_BACKEND: &str = "GDK_BACKEND";
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 use app::window::enter_configured_fullscreen;
 use app::{
     invoke::{
@@ -87,7 +87,7 @@ fn reveal_startup_window(window: WebviewWindow, init_fullscreen: bool, revealed:
             }
         }
 
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         enter_configured_fullscreen(&window);
 
         #[cfg(not(target_os = "linux"))]
@@ -406,7 +406,11 @@ pub fn run_app() {
 
     let window_state_plugin = WindowStatePlugin::default()
         .with_state_flags(if init_fullscreen {
-            StateFlags::FULLSCREEN
+            // A fullscreen build always opens fullscreen. Persisting window state
+            // here restores the geometry and the `fullscreen` flag from an older
+            // window-mode build, which overrides the configured fullscreen and
+            // leaves the app in a normal window (Windows does apply that restore).
+            StateFlags::empty()
         } else {
             // Prevent flickering on the first open.
             // Exclude FULLSCREEN so a prior --fullscreen build's persisted state
@@ -444,7 +448,7 @@ pub fn run_app() {
                     let _ = window.unminimize();
                     let _ = window.show();
                     reapply_window_icon(&window);
-                    #[cfg(target_os = "macos")]
+                    #[cfg(not(target_os = "linux"))]
                     enter_configured_fullscreen(&window);
                     let _ = window.set_focus();
                 }

@@ -511,7 +511,7 @@ pub fn reveal_built_window(window: &WebviewWindow) {
     }
     let _ = window.show();
     reapply_window_icon(window);
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     enter_configured_fullscreen(window);
     let _ = window.set_focus();
 }
@@ -519,7 +519,7 @@ pub fn reveal_built_window(window: &WebviewWindow) {
 /// Puts a window into full screen the first time it is shown when the app is set to
 /// start in full screen. Once per window, so a window the user took out of full
 /// screen stays out when it is hidden and shown again.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 pub fn enter_configured_fullscreen(window: &WebviewWindow) {
     static ENTERED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let configured = window
@@ -574,7 +574,7 @@ pub fn show_all_app_windows(app: &AppHandle, init_fullscreen: bool) {
         if init_fullscreen && !window.is_fullscreen().unwrap_or(false) {
             let _ = window.set_fullscreen(true);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         enter_configured_fullscreen(window);
     }
     #[cfg(not(target_os = "linux"))]
