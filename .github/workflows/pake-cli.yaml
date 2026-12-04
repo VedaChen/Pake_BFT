@@ -1,8 +1,8 @@
-name: 打包百分兔（正式+测试 · Windows+macOS+Linux）
+name: 打包百分兔（正式 · slim 全屏 · Windows+macOS+Linux）
 
-# 一次运行产出全部安装包：
+# 当前策略：一次运行只产出「正式环境 · 不内嵌 WebView2（slim）· 全屏」：
 #   正式 Windows x64/arm64、正式 macOS arm64/x64、正式 Linux x64 AppImage
-#   测试 Windows x64/arm64、测试 macOS arm64/x64、测试 Linux x64 AppImage
+# 其它环境、普通窗口、无边框、内嵌 WebView2 大包的分支都保留为注释，需要时再启用。
 # 最后一个 job 会把所有产物合并成一个 zip，只需下载一次。
 
 on:
@@ -11,48 +11,50 @@ on:
       app_version:
         description: "版本号（必须比上一次大，例如 1.1.54）"
         required: true
-      window_mode:
-        description: "窗口模式：fullscreen（全屏无按钮）/ window（普通窗口）/ frameless（无标题栏）"
-        required: false
-        type: choice
-        options:
-          - fullscreen
-          - window
-          - frameless
-        default: fullscreen
-      platform:
-        description: "要打哪些平台"
-        required: false
-        type: choice
-        options:
-          - windows
-          - all
-          - macos
-          - linux
-        default: windows
-      environment:
-        description: "要打哪些环境"
-        required: false
-        type: choice
-        options:
-          - prod
-          - all
-          - test
-        default: prod
+      # --- 以下选项已停用：现在固定只打「正式 · slim · 全屏 · 三端」 ---
+      # 需要其它组合时，取消注释这些 inputs，并同步启用下方 env / prepare 里对应的注释分支。
+      # window_mode:
+      #   description: "窗口模式：fullscreen（全屏无按钮）/ window（普通窗口）/ frameless（无标题栏）"
+      #   required: false
+      #   type: choice
+      #   options:
+      #     - fullscreen
+      #     - window
+      #     - frameless
+      #   default: fullscreen
+      # platform:
+      #   description: "要打哪些平台"
+      #   required: false
+      #   type: choice
+      #   options:
+      #     - windows
+      #     - all
+      #     - macos
+      #     - linux
+      #   default: windows
+      # environment:
+      #   description: "要打哪些环境"
+      #   required: false
+      #   type: choice
+      #   options:
+      #     - prod
+      #     - all
+      #     - test
+      #   default: prod
+      # bundle_webview:
+      #   description: "是否内嵌离线 WebView2（auto=按环境：正式内嵌/测试不内嵌）"
+      #   required: false
+      #   type: choice
+      #   options:
+      #     - auto
+      #     - "true"
+      #     - "false"
+      #   default: auto
       merge_artifact:
         description: "把全部产物合并成一个 zip"
         required: false
         type: boolean
         default: true
-      bundle_webview:
-        description: "是否内嵌离线 WebView2（auto=按环境：正式内嵌/测试不内嵌）"
-        required: false
-        type: choice
-        options:
-          - auto
-          - "true"
-          - "false"
-        default: auto
       publish_release:
         description: "构建完成后自动发布到 GitHub Release（tag: v<版本>）"
         required: false
@@ -66,7 +68,9 @@ concurrency:
 env:
   PNPM_VERSION: "10.26.2"
   APP_VERSION: ${{ github.event.inputs.app_version || format('1.1.{0}', github.run_number) }}
-  WINDOW_MODE: ${{ github.event.inputs.window_mode || 'fullscreen' }}
+  # 固定全屏：其它窗口模式停用。需要时取消下面第二行注释、恢复 inputs.window_mode。
+  WINDOW_MODE: fullscreen
+  # WINDOW_MODE: ${{ github.event.inputs.window_mode || 'fullscreen' }}
 
 # 只读取仓库内容；产物通过 artifact 上传。
 permissions:
@@ -83,7 +87,9 @@ jobs:
         shell: bash
         env:
           INPUT_APP_VERSION: ${{ env.APP_VERSION }}
-          ENVIRONMENT: ${{ inputs.environment || 'all' }}
+          # 固定只校验正式环境：测试环境停用。需要时恢复 inputs.environment。
+          ENVIRONMENT: prod
+          # ENVIRONMENT: ${{ inputs.environment || 'all' }}
         run: |
           # Local builds and CI share the same download manifest, so the
           # published version is the only authority. A lower version here would
@@ -136,9 +142,13 @@ jobs:
         id: matrix
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform || 'all' }}
-          ENVIRONMENT: ${{ inputs.environment || 'all' }}
-          BUNDLE_OVERRIDE: ${{ inputs.bundle_webview || 'auto' }}
+          # 固定三端 / 正式 / 不内嵌 WebView2（slim）：原动态取值保留在注释里。
+          PLATFORM: all
+          # PLATFORM: ${{ inputs.platform || 'all' }}
+          ENVIRONMENT: prod
+          # ENVIRONMENT: ${{ inputs.environment || 'all' }}
+          BUNDLE_OVERRIDE: "false"
+          # BUNDLE_OVERRIDE: ${{ inputs.bundle_webview || 'auto' }}
         run: |
           node -e '
             const platform = process.env.PLATFORM;
@@ -148,30 +158,34 @@ jobs:
             const withBundle = (fallback) =>
               bundleOverride === "auto" ? fallback : bundleOverride === "true";
 
+            // 固定只产出：正式 + slim（不内嵌 WebView2）。
+            // 其它环境/大包组合停用，需要时取消下面注释并把上面 env 改回动态取值。
             const envs = [];
-            if (environment === "all" || environment === "prod") {
-              if (bundleOverride === "auto") {
-                // 正式版同时产出：内嵌 WebView2 的大包 + 不内嵌的精简包
-                envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
-                // The slim variant only drops the embedded WebView2 payload, which exists on
-                // Windows only. On macOS/Linux it would just repeat prod with an identical
-                // file name, so keep it Windows-only to save matrix jobs.
-                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false, windowsOnly: true });
-              } else {
-                envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
-              }
-            }
-            if (environment === "all" || environment === "test") {
-              envs.push({ key: "test", name: "百分兔测试", url: "https://tiku.baifentu.net/web_app/#/", domain: "tiku.baifentu.net", bundle: withBundle(false) });
-            }
+            envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false });
+            // if (environment === "all" || environment === "prod") {
+            //   if (bundleOverride === "auto") {
+            //     // 正式版同时产出：内嵌 WebView2 的大包 + 不内嵌的精简包
+            //     envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
+            //     // The slim variant only drops the embedded WebView2 payload, which exists on
+            //     // Windows only. On macOS/Linux it would just repeat prod with an identical
+            //     // file name, so keep it Windows-only to save matrix jobs.
+            //     envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false, windowsOnly: true });
+            //   } else {
+            //     envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
+            //   }
+            // }
+            // if (environment === "all" || environment === "test") {
+            //   envs.push({ key: "test", name: "百分兔测试", url: "https://tiku.baifentu.net/web_app/#/", domain: "tiku.baifentu.net", bundle: withBundle(false) });
+            // }
 
+            // 固定三端；原 platform 过滤保留在注释里。
             const osList = [];
-            if (platform === "all" || platform === "windows") osList.push({
+            osList.push({
               os: "windows-latest",
               platform: "windows",
               arches: [{ arch: "x64", target: "x64" }, { arch: "arm64", target: "arm64" }],
             });
-            if (platform === "all" || platform === "macos") osList.push({
+            osList.push({
               // macOS hosted capacity is tight: arm64 and x64 live in separate runner pools
               // so one run does not queue every macOS job against a single pool.
               platform: "macos",
@@ -180,11 +194,14 @@ jobs:
                 { arch: "x64", target: "x64", os: "macos-15-intel" },
               ],
             });
-            if (platform === "all" || platform === "linux") osList.push({
+            osList.push({
               os: "ubuntu-24.04",
               platform: "linux",
               arches: [{ arch: "x64", target: "appimage" }],
             });
+            // if (platform === "all" || platform === "windows") osList.push({ ... });
+            // if (platform === "all" || platform === "macos") osList.push({ ... });
+            // if (platform === "all" || platform === "linux") osList.push({ ... });
 
             const include = [];
             for (const env of envs) for (const item of osList) for (const entry of item.arches) {
@@ -275,8 +292,11 @@ jobs:
           $args += "--no-restore-last-url"
           $args += "--inject", "scripts/inject/quit-app.js,scripts/inject/disable-context-menu.js"
 
-          if ($env:INPUT_WINDOW_MODE -eq "fullscreen") { $args += "--fullscreen" }
-          if ($env:INPUT_WINDOW_MODE -eq "frameless") { $args += "--hide-window-decorations" }
+          # 固定全屏：其它窗口模式停用，需要时取消注释并恢复原来的判断。
+          $args += "--fullscreen"
+          # if ($env:INPUT_WINDOW_MODE -eq "fullscreen") { $args += "--fullscreen" }
+          # if ($env:INPUT_WINDOW_MODE -eq "window") { }  # 普通窗口：不传窗口模式参数
+          # if ($env:INPUT_WINDOW_MODE -eq "frameless") { $args += "--hide-window-decorations" }
 
           Write-Host "Running: node dist/cli.js $($args -join ' ')"
           node dist/cli.js $args
@@ -323,8 +343,11 @@ jobs:
           ARGS+=("--inject" "scripts/inject/quit-app.js,scripts/inject/disable-context-menu.js")
           ARGS+=("--hide-on-close" "false")
 
-          if [ "$INPUT_WINDOW_MODE" == "fullscreen" ]; then ARGS+=("--fullscreen"); fi
-          if [ "$INPUT_WINDOW_MODE" == "frameless" ]; then ARGS+=("--hide-window-decorations"); fi
+          # 固定全屏：其它窗口模式停用，需要时取消注释并恢复原来的判断。
+          ARGS+=("--fullscreen")
+          # if [ "$INPUT_WINDOW_MODE" == "fullscreen" ]; then ARGS+=("--fullscreen"); fi
+          # if [ "$INPUT_WINDOW_MODE" == "window" ]; then :; fi  # 普通窗口：不传窗口模式参数
+          # if [ "$INPUT_WINDOW_MODE" == "frameless" ]; then ARGS+=("--hide-window-decorations"); fi
 
           printf 'Running: node dist/cli.js'
           printf ' %q' "${ARGS[@]}"
@@ -383,8 +406,11 @@ jobs:
           ARGS+=("--inject" "scripts/inject/quit-app.js,scripts/inject/disable-context-menu.js")
           ARGS+=("--hide-on-close" "false")
 
-          if [ "$INPUT_WINDOW_MODE" == "fullscreen" ]; then ARGS+=("--fullscreen"); fi
-          if [ "$INPUT_WINDOW_MODE" == "frameless" ]; then ARGS+=("--hide-window-decorations"); fi
+          # 固定全屏：其它窗口模式停用，需要时取消注释并恢复原来的判断。
+          ARGS+=("--fullscreen")
+          # if [ "$INPUT_WINDOW_MODE" == "fullscreen" ]; then ARGS+=("--fullscreen"); fi
+          # if [ "$INPUT_WINDOW_MODE" == "window" ]; then :; fi  # 普通窗口：不传窗口模式参数
+          # if [ "$INPUT_WINDOW_MODE" == "frameless" ]; then ARGS+=("--hide-window-decorations"); fi
 
           printf 'Running: node dist/cli.js'
           printf ' %q' "${ARGS[@]}"
@@ -685,9 +711,10 @@ jobs:
           gh release create "v${{ env.APP_VERSION }}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "百分兔 v${{ env.APP_VERSION }}" \
-            --notes "自动构建产物（窗口模式：${{ env.WINDOW_MODE }}）
-            - 正式：Windows x64 / arm64、macOS arm64 / x64、Linux x64 AppImage
-            - 测试：Windows x64 / arm64、macOS arm64 / x64、Linux x64 AppImage"
+            --notes "自动构建产物（正式 · slim · 全屏）
+            - Windows x64 / arm64
+            - macOS arm64 / x64
+            - Linux x64 AppImage"
           for f in installers/*; do
             for attempt in 1 2 3; do
               if gh release upload "v${{ env.APP_VERSION }}" "$f" --repo "$GITHUB_REPOSITORY" --clobber; then
