@@ -19,6 +19,7 @@
 ### 2.1 前置检查（一次性）
 
 **Settings → Actions → General**：
+
 - Workflow permissions 选 **Read and write permissions**（发布到 Release 需要）
 - 允许 `gh workflow run` 或直接用网页上的 **Run workflow** 按钮
 
@@ -36,14 +37,14 @@ gh workflow run pake-cli.yaml --repo VedaChen/Pake_BFT --ref main \
   -f publish_release=true
 ```
 
-| 参数 | 取值 | 说明 |
-| --- | --- | --- |
-| `app_version` | 必填，如 `1.1.60` | **必须大于线上 `latest.json` 的版本**，否则 `prepare` 阶段直接失败；Windows 也靠它判断是否替换 exe |
-| `platform` | `windows` / `macos` / `linux` / `all` | 一次只出一个平台，省时间 |
-| `environment` | `prod` / `test` / `all` | 决定壳加载正式还是测试站点 |
-| `window_mode` | `fullscreen` / `window` / `frameless` | 默认 `fullscreen`（全屏无按钮，用网页「退出应用」退出） |
-| `bundle_webview` | `auto` / `true` / `false` | `auto` 时正式版同时产 **完整包**（内嵌 WebView2 ≈300MB）和 **精简包**（≈3.5MB） |
-| `publish_release` | `true` / `false` | `true` 会把产物发到 Release，方便直接下载；tag 不能重复 |
+| 参数              | 取值                                  | 说明                                                                                               |
+| ----------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `app_version`     | 必填，如 `1.1.60`                     | **必须大于线上 `latest.json` 的版本**，否则 `prepare` 阶段直接失败；Windows 也靠它判断是否替换 exe |
+| `platform`        | `windows` / `macos` / `linux` / `all` | 一次只出一个平台，省时间                                                                           |
+| `environment`     | `prod` / `test` / `all`               | 决定壳加载正式还是测试站点                                                                         |
+| `window_mode`     | `fullscreen` / `window` / `frameless` | 默认 `fullscreen`（全屏无按钮，用网页「退出应用」退出）                                            |
+| `bundle_webview`  | `auto` / `true` / `false`             | `auto` 时正式版同时产 **完整包**（内嵌 WebView2 ≈300MB）和 **精简包**（≈3.5MB）                    |
+| `publish_release` | `true` / `false`                      | `true` 会把产物发到 Release，方便直接下载；tag 不能重复                                            |
 
 ### 2.3 等构建完成并取产物
 
@@ -101,12 +102,12 @@ macOS 同名规则，后缀换成 `.dmg`。
 
 ## 六、常见问题
 
-| 现象 | 原因 |
-| --- | --- |
+| 现象               | 原因                                                     |
+| ------------------ | -------------------------------------------------------- |
 | 装了新包但程序没变 | `app_version` 没递增，Windows Installer 判定同版本不替换 |
-| 不提示更新 | `latest.json` 的 `version` 没改，或没大于本机版本 |
-| 提示更新但下载 404 | 先改了清单、后传包 |
-| Win7 打不开 | 已明确不支持，启动时直接弹窗提示并退出 |
-| macOS 图标变成默认 | 用了 `.ico`，macOS 必须用 `.png` |
+| 不提示更新         | `latest.json` 的 `version` 没改，或没大于本机版本        |
+| 提示更新但下载 404 | 先改了清单、后传包                                       |
+| Win7 打不开        | 已明确不支持，启动时直接弹窗提示并退出                   |
+| macOS 图标变成默认 | 用了 `.ico`，macOS 必须用 `.png`                         |
 
 更多细节见 [BFT_BUILD.md](./BFT_BUILD.md)。

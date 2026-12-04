@@ -146,12 +146,12 @@ window.close();
 
 ### 4.2.1 分工
 
-| 环节 | 位置 |
-| ---- | ---- |
-| 读本机版本 / 平台 / 架构 | 壳命令 `app_info`（`src-tauri/src/app/invoke.rs`） |
-| 最新版本号、安装包地址、更新说明 | 静态清单 `<站点>/web_app/download/latest.json`（不走后端） |
-| 下载 + 安装 | 壳命令 `install_update` |
-| 读取清单、弹窗、版本比较、更新结果校验 | `webpage/src/api/appUpdate.js` + `LoginView.vue` |
+| 环节                                   | 位置                                                       |
+| -------------------------------------- | ---------------------------------------------------------- |
+| 读本机版本 / 平台 / 架构               | 壳命令 `app_info`（`src-tauri/src/app/invoke.rs`）         |
+| 最新版本号、安装包地址、更新说明       | 静态清单 `<站点>/web_app/download/latest.json`（不走后端） |
+| 下载 + 安装                            | 壳命令 `install_update`                                    |
+| 读取清单、弹窗、版本比较、更新结果校验 | `webpage/src/api/appUpdate.js` + `LoginView.vue`           |
 
 页面只有在 `window.__TAURI__` 存在时才走这套逻辑，普通浏览器里按钮不出现。
 
@@ -225,8 +225,6 @@ window.close();
 
 用户完成这一次手动安装后，后续版本全部走 4.2.3 的自动更新。发版时 `latest.json` 只需维护最新一条。
 
-
-
 ## 5. 已知坑（都是实际踩过的）
 
 ### 5.1 中文应用名必须 `--installer-language zh-CN`
@@ -245,11 +243,11 @@ Windows Installer 按文件版本判断是否替换。装过 `1.0.0` 后，再�
 
 现在两边都以上线清单为准：
 
-| 环节 | 规则 |
-| :---- | :---- |
-| 本地 `scripts/build.ps1` | 打包前读 `https://sc.baifentu.net/web_app/download/latest.json`（测试环境读 `tiku` 域名），本次版本至少比它大 1，且不高于 `output\version.txt` / `output\version-ledger.json` 里记录过的版本，否则拒绝打包 |
-| CI `pake-cli.yaml` 的 `prepare` | 第一个 step 拉同一份清单，`app_version` 不高于线上就 `::error::` 失败，不进入构建 |
-| 记录文件 | `output\version.txt`（本地通用，git 忽略）+ `output\version-ledger.json`（按 prod / test 记录最后一个已出包版本），都在 `output\` 下，不提交 |
+| 环节                            | 规则                                                                                                                                                                                                       |
+| :------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 本地 `scripts/build.ps1`        | 打包前读 `https://sc.baifentu.net/web_app/download/latest.json`（测试环境读 `tiku` 域名），本次版本至少比它大 1，且不高于 `output\version.txt` / `output\version-ledger.json` 里记录过的版本，否则拒绝打包 |
+| CI `pake-cli.yaml` 的 `prepare` | 第一个 step 拉同一份清单，`app_version` 不高于线上就 `::error::` 失败，不进入构建                                                                                                                          |
+| 记录文件                        | `output\version.txt`（本地通用，git 忽略）+ `output\version-ledger.json`（按 prod / test 记录最后一个已出包版本），都在 `output\` 下，不提交                                                               |
 
 清单拉不到时本地只提示不拦截（离线也能打自测包），CI 只 `::warning::` 继续；但**永远不要在拉不到清单的情况下把包传生产**。
 
@@ -322,7 +320,7 @@ cd <仓库目录>
 | `.github/workflows/pake-cli.yaml` | CI 打包（windows/macos 矩阵、参数映射、产物改名与兜底） |
 | `scripts/build.ps1`               | 本地交互式打包                                          |
 | `scripts/inject/quit-app.js`      | 网页「退出应用」→ Tauri 关窗                            |
-| `src-tauri/src/app/invoke.rs`     | 壳命令（含 `app_info` / `install_update` 在线更新）      |
+| `src-tauri/src/app/invoke.rs`     | 壳命令（含 `app_info` / `install_update` 在线更新）     |
 | `assets/bft-icon.ico`             | 应用图标（CI 用 raw URL 引用）                          |
 | `bin/`                            | Pake CLI 源码（一般不需要改）                           |
 | `src-tauri/`                      | Tauri 壳（一般不需要改）                                |
@@ -333,11 +331,11 @@ cd <仓库目录>
 
 本仓库的历史是压平的（根提交为 `6f25f39`），与 `tw93/Pake` 没有共同祖先，直接 `git merge upstream/main` 会把每个文件都当成新增冲突。同步方式：
 
-| 项 | 值 |
-| --- | --- |
-| 已合并的上游版本 | `V3.21.0`（2026-11-23） |
+| 项                   | 值                                                  |
+| -------------------- | --------------------------------------------------- |
+| 已合并的上游版本     | `V3.21.0`（2026-11-23）                             |
 | 上次合并用的基线提交 | `7a034703`（上游 `3.17.7`，与本地改造前的树最接近） |
-| 本地备份分支 | `backup/pre-upstream-v3.21.0`（合并前状态） |
+| 本地备份分支         | `backup/pre-upstream-v3.21.0`（合并前状态）         |
 
 ```bash
 git remote add upstream https://github.com/tw93/Pake.git   # 只需一次
