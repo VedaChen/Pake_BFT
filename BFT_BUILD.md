@@ -13,9 +13,9 @@
 | 方式            | 入口                                                                        | 适用                          |
 | --------------- | --------------------------------------------------------------------------- | ----------------------------- |
 | GitHub Actions  | `.github/workflows/pake-cli.yaml`（workflow 名：`Build App With Pake CLI`） | 不想装环境、要 mac+win 全平台 |
-| 本地 PowerShell | `scripts/build.ps1`（交互菜单）                                             | 只打 Windows，改完立即验证    |
+| 本地 PowerShell | `scripts/build.ps1`（交互菜单）                                             | 只打 Windows 精简+全屏包      |
 
-两种方式用的是**同一套 Pake 参数**，产物行为一致。
+CI 可选窗口模式与是否内嵌 WebView2；**本地脚本固定只打「精简 + 全屏」**（不内嵌 WebView2，窗口 `--fullscreen`），不再单独出 slim 或全屏变体。
 
 ---
 
@@ -31,6 +31,8 @@
 | app_version                      | 每次发版必须递增（**必须**，见 §5.2）                                                 | 同左                                   |
 | window_mode                      | `window`（有最小化/最大化/关闭）/ `fullscreen`（全屏无按钮）/ `frameless`（无标题栏） | 同左                                   |
 | bundle_webview                   | `true`（内嵌离线 WebView2 ≈140MB / mac 塞占位资源）                                   | `false`（小包）                        |
+
+> 本地 `scripts/build.ps1` 固定 `bundle_webview=false` + `window_mode=fullscreen`，产物名 `prod_slim_windows<arch>_v<版本>_baifentu.msi`（测试环境为 `test_windows<arch>_v<版本>_baifentu.msi`）。
 
 两个包的 `identifier` 由 `md5(url + "::" + name)` 生成，URL 不同 → identifier 不同 → 可以同时安装、互不覆盖。
 

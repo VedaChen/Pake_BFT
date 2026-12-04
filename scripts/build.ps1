@@ -9,7 +9,8 @@
     - Rust（winget install --id Rustlang.Rustup -e）
     - Visual Studio Build Tools（"使用 C++ 的桌面开发"工作负载）
 
-  产物：output\<版本>\ 文件夹（例如 output\1.1.2\）
+  产物：output\正式\ 与 output\测试\ 下的 MSI
+       本地固定只出「精简 + 全屏」一种包：不内嵌 WebView2（slim），窗口固定 --fullscreen
   版本号：每次打包自动把最后一位 +1（记录在 output\version.txt）
 #>
 
@@ -31,7 +32,6 @@ $environments = [ordered]@{
         Url        = 'https://sc.baifentu.net/web_app/#/'
         Name       = '百分兔'
         SafeDomain = 'sc.baifentu.net'
-        Bundle     = $true
         PackageDir = '正式'
         Artifact   = 'prod'
     }
@@ -41,7 +41,6 @@ $environments = [ordered]@{
         Url        = 'https://tiku.baifentu.net/web_app/#/'
         Name       = '百分兔测试'
         SafeDomain = 'tiku.baifentu.net'
-        Bundle     = $false
         PackageDir = '测试'
         Artifact   = 'test'
     }
@@ -51,21 +50,6 @@ $architectures = [ordered]@{
     '1' = @{ Label = 'x64（普通电脑）';       List = @('x64') }
     '2' = @{ Label = 'arm64（ARM 设备）';     List = @('arm64') }
     '3' = @{ Label = '两个都要（x64+arm64）'; List = @('x64', 'arm64') }
-}
-
-$windowModes = [ordered]@{
-    '1' = @{
-        Label = '普通窗口（有最小化/最大化/关闭）'
-        Flags = @()
-    }
-    '2' = @{
-        Label = '全屏（隐藏全部按钮，用网页「退出应用」退出）'
-        Flags = @('--fullscreen')
-    }
-    '3' = @{
-        Label = '无边框窗口（隐藏标题栏，不能拖动）'
-        Flags = @('--hide-window-decorations')
-    }
 }
 
 function Compare-PackageVersion {
@@ -308,39 +292,13 @@ function Get-Architecture {
     }
 }
 
-function Get-WindowMode {
-    param($Environment)
-
-    while ($true) {
-        Write-Title
-        Write-Host ('  环境：{0}' -f $Environment.Label) -ForegroundColor White
-        Write-Host ''
-        Write-Host '  请选择窗口模式：' -ForegroundColor White
-        Write-Host ''
-        foreach ($key in $windowModes.Keys) {
-            Write-Host ('   {0}. {1}' -f $key, $windowModes[$key].Label)
-        }
-        Write-Host '   0. 返回环境选择'
-        Write-Host ''
-        Write-Host '  提示：全屏 / 无边框模式没有系统按钮，靠网页的「退出应用」退出。' -ForegroundColor DarkGray
-        Write-Host ''
-        $choice = Read-Host '输入序号'
-
-        if ($choice -eq '0') { return $null }
-        if ($windowModes.Contains($choice)) { return $windowModes[$choice] }
-
-        Write-Host '输入无效，请重新选择。' -ForegroundColor Red
-        Start-Sleep -Milliseconds 700
-    }
-}
-
 function Invoke-Build {
-    param($Environment, $Architecture, $WindowMode)
+    param($Environment, $Architecture)
 
     Write-Title
     Write-Host ('  环境：{0}' -f $Environment.Label) -ForegroundColor White
     Write-Host ('  架构：{0}' -f $Architecture.Label) -ForegroundColor White
-    Write-Host ('  窗口：{0}' -f $WindowMode.Label) -ForegroundColor White
+    Write-Host '  窗口：全屏（隐藏全部系统按钮，用网页「退出应用」退出）' -ForegroundColor White
     Write-Host ''
 
     $width = '1200'
@@ -356,17 +314,12 @@ function Invoke-Build {
     Write-Host ('  将生成：{0}' -f $Environment.Name) -ForegroundColor DarkCyan
     Write-Host ('    地址     : {0}' -f $Environment.Url)
     Write-Host ('    域锁定   : {0}' -f $Environment.SafeDomain)
-    Write-Host ('    窗口     : {0}' -f $WindowMode.Label)
+    Write-Host '    窗口     : 全屏（--fullscreen）'
     Write-Host ('    版本     : {0}（上次 {1}）' -f $appVersion, $version.Previous)
     if ($script:RemoteVersion) {
         Write-Host ('    线上最新 : {0}' -f $script:RemoteVersion)
     }
-    if ($Environment.Bundle) {
-        Write-Host '    WebView2 : 内嵌离线安装包（安装包约 140MB）'
-    }
-    else {
-        Write-Host '    WebView2 : 不内嵌（保持小包）'
-    }
+    Write-Host '    WebView2 : 不内嵌（精简包，依赖系统已装 WebView2）'
     Write-Host ''
 
     $confirm = Read-Host '  开始打包？[Y/n]'
@@ -409,7 +362,6 @@ function Invoke-Build {
     }
 
     $bundleFlag = 'false'
-    if ($Environment.Bundle) { $bundleFlag = 'true' }
     Write-Host ''
     Write-Host ('==> 配置 WebView2 打包（{0}）' -f $bundleFlag) -ForegroundColor Green
     node scripts/ci/configure-bundle.mjs windows $bundleFlag
@@ -453,7 +405,7 @@ function Invoke-Build {
             '--no-restore-last-url',
             '--inject', $injectPath
         )
-        if ($WindowMode.Flags.Count -gt 0) { $pakeArgs += $WindowMode.Flags }
+        $pakeArgs += @('--fullscreen')
         Write-Host ('    node dist/cli.js {0}' -f ($pakeArgs -join ' ')) -ForegroundColor DarkGray
 
         & node dist/cli.js @pakeArgs
@@ -481,13 +433,12 @@ function Invoke-Build {
             Write-Warning ('pake 退出码 {0}，但已取回安装包。' -f $pakeExit)
         }
 
-        # Same name CI produces and the download server serves, so a local build
-        # can be uploaded as-is. CI never runs a bundle_webview=false prod build
-        # through the normal path, but when it does (prod_slim) the `slim` infix
-        # keeps the two packages from colliding.
+        # Local builds are always the slim, fullscreen package (no embedded
+        # WebView2), so a prod build keeps the `prod_slim` infix CI uses and
+        # never collides with the bundled prod_windows* package.
         $archSuffix = if ($oneArch -eq 'x64') { '64' } else { $oneArch }
         $artifactKey = $Environment.Artifact
-        if ($Environment.Key -eq 'prod' -and -not $Environment.Bundle) { $artifactKey = 'prod_slim' }
+        if ($Environment.Key -eq 'prod') { $artifactKey = 'prod_slim' }
         $finalName = '{0}_windows{1}_v{2}_baifentu.msi' -f $artifactKey, $archSuffix, $appVersion
         $finalPath = Join-Path $outputDir $finalName
         Move-Item -LiteralPath $rootMsi -Destination $finalPath -Force
@@ -525,10 +476,7 @@ try {
         $selectedArchitecture = Get-Architecture -Environment $selectedEnvironment
         if ($null -eq $selectedArchitecture) { continue }
 
-        $selectedWindowMode = Get-WindowMode -Environment $selectedEnvironment
-        if ($null -eq $selectedWindowMode) { continue }
-
-        Invoke-Build -Environment $selectedEnvironment -Architecture $selectedArchitecture -WindowMode $selectedWindowMode
+        Invoke-Build -Environment $selectedEnvironment -Architecture $selectedArchitecture
     }
     Write-Host ''
     Write-Host '已退出。' -ForegroundColor DarkGray
