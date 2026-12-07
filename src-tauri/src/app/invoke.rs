@@ -974,6 +974,15 @@ pub async fn install_update(
     }
 }
 
+/// Stand the fullscreen guard down while the user deliberately leaves full
+/// screen (F11, a double-click on the title bar). The resize that exit causes
+/// arrives within milliseconds; without this the guard would put the window
+/// straight back into full screen.
+#[command]
+pub fn suspend_fullscreen_guard(ms: Option<u64>) {
+    crate::util::suspend_fullscreen_guard(ms.unwrap_or(2_000));
+}
+
 /// Shows the last finished download in the file manager, for a click on its toast.
 #[command]
 pub fn reveal_download(app: AppHandle) -> Result<(), String> {

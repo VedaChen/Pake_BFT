@@ -2,6 +2,8 @@ use crate::app::config::PakeConfig;
 use crate::app::window::MultiWindowState;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Config, Manager, WebviewWindow};
 
 pub fn get_pake_config() -> (PakeConfig, Config) {
@@ -564,6 +566,35 @@ pub fn enters_fullscreen_on_show(configured: bool, first_show: bool, fullscreen_
     configured && first_show && !fullscreen_now
 }
 
+/// Stands the fullscreen guard down while a deliberate exit is in flight.
+/// A player's video fullscreen drives the native window fullscreen, and leaving
+/// it restores the placement saved before the app's own fullscreen, dropping a
+/// fullscreen build to a normal window. The guard puts the window back, except
+/// when the user asked for the exit (F11, double-click on the title bar), which
+/// announces itself here first. Its resize arrives within milliseconds.
+static FULLSCREEN_GUARD_STANDS_DOWN_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn suspend_fullscreen_guard(ms: u64) {
+    let deadline = now_millis().saturating_add(ms);
+    FULLSCREEN_GUARD_STANDS_DOWN_UNTIL.store(deadline, Ordering::Release);
+}
+
+/// Whether the guard must leave a window out of full screen right now.
+pub fn fullscreen_guard_stands_down(now: u64) -> bool {
+    now < FULLSCREEN_GUARD_STANDS_DOWN_UNTIL.load(Ordering::Acquire)
+}
+
+pub fn fullscreen_guard_suspended() -> bool {
+    fullscreen_guard_stands_down(now_millis())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,6 +643,15 @@ mod tests {
         // Restored full screen by the window state plugin: nothing to do.
         assert!(!enters_fullscreen_on_show(true, true, true));
         assert!(!enters_fullscreen_on_show(false, true, false));
+    }
+
+    #[test]
+    fn a_deliberate_exit_stands_the_fullscreen_guard_down_only_for_a_while() {
+        assert!(!fullscreen_guard_stands_down(0));
+        suspend_fullscreen_guard(60_000);
+        assert!(fullscreen_guard_suspended());
+        // The stand-down lapses, so the next video fullscreen exit is guarded.
+        assert!(!fullscreen_guard_stands_down(now_millis().saturating_add(120_000)));
     }
 
     #[test]

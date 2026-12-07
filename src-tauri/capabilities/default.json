@@ -19,6 +19,7 @@
     "allow-install-update",
     "allow-quit-app",
     "allow-reveal-download",
+    "allow-suspend-fullscreen-guard",
     "shell:allow-open",
     "core:window:allow-theme",
     "core:window:allow-start-dragging",

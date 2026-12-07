@@ -18,6 +18,7 @@ fn main() {
             "install_update",
             "quit_app",
             "reveal_download",
+            "suspend_fullscreen_guard",
         ]),
     ))
     .expect("Failed to build Pake permissions")

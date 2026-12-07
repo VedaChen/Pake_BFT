@@ -203,13 +203,29 @@ function handleWebShortcut(event) {
   }
 }
 
+function suspendFullscreenGuard() {
+  // A fullscreen build keeps its window fullscreen: Pake puts it back as soon
+  // as a player's fullscreen ends. A deliberate exit must say so first, or the
+  // resize it causes is undone at once. Shell command, absent on older builds.
+  const invoke = window.__PAKE_NATIVE__?.core?.invoke;
+  if (typeof invoke !== "function") return;
+  try {
+    const pending = invoke("suspend_fullscreen_guard", { ms: 2000 });
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch (error) {
+    // No such command: the window simply returns to its configured fullscreen.
+  }
+}
+
 function toggleNativeFullscreen(appWindow) {
   appWindow
     .isFullscreen()
     .then((fullscreen) => {
       if (document.fullscreenElement && document.exitFullscreen) {
+        suspendFullscreenGuard();
         return document.exitFullscreen();
       }
+      if (fullscreen) suspendFullscreenGuard();
       return appWindow.setFullscreen(!fullscreen);
     })
     .catch((error) => {

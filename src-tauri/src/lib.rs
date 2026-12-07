@@ -33,7 +33,8 @@ use app::{
     invoke::{
         app_info, clear_dock_badge, close_notification, download_file, increment_dock_badge,
         install_update, quit_app, reveal_download, send_notification, set_dock_badge,
-        set_dock_badge_label, set_title_bar_color, set_zoom, update_theme_mode, webview_navigate,
+        set_dock_badge_label, set_title_bar_color, set_zoom, suspend_fullscreen_guard,
+        update_theme_mode, webview_navigate,
     },
     setup::{set_global_shortcut, set_system_tray},
     window::{
@@ -93,6 +94,31 @@ fn reveal_startup_window(window: WebviewWindow, init_fullscreen: bool, revealed:
         #[cfg(not(target_os = "linux"))]
         let _ = init_fullscreen;
     });
+}
+
+/// Keeps a fullscreen build fullscreen. A page's video fullscreen drives the
+/// native window fullscreen (WebView2 on Windows, Pake's polyfill elsewhere),
+/// and leaving it restores the placement saved before the app's own fullscreen,
+/// which drops the whole app to a normal window. Put the window back as soon as
+/// that resize lands, unless the user asked for the exit.
+fn reassert_configured_fullscreen(window: &tauri::Window) {
+    if window.label() != "pake" || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    // Read as already full screen on error: never fight an unknown state.
+    if window.is_fullscreen().unwrap_or(true) {
+        return;
+    }
+    if crate::util::fullscreen_guard_suspended() {
+        return;
+    }
+    let configured = window
+        .app_handle()
+        .try_state::<MultiWindowState>()
+        .is_some_and(|state| state.pake_config.windows[0].fullscreen);
+    if configured {
+        let _ = window.set_fullscreen(true);
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -516,6 +542,7 @@ pub fn run_app() {
             install_update,
             quit_app,
             reveal_download,
+            suspend_fullscreen_guard,
         ])
         .setup(move |app| {
             // Grant remote IPC only to the immutable, packaged entry origins,
@@ -612,6 +639,11 @@ pub fn run_app() {
             Ok(())
         })
         .on_window_event(move |_window, _event| {
+            // A video's fullscreen exit restores the window placement saved before
+            // the app's own fullscreen: put a fullscreen build back right away.
+            if matches!(_event, tauri::WindowEvent::Resized(_)) {
+                reassert_configured_fullscreen(_window);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
                 if remember_url && _window.label() == "pake" {
                     save_last_url(_window.app_handle());
@@ -619,6 +651,9 @@ pub fn run_app() {
                 if hide_on_close && _window.label() == "pake" {
                     // User dismissed the window; do not let startup reveal reopen it.
                     cancel_startup_reveal(&close_revealed);
+                    // Hiding leaves full screen on purpose; the guard must stand down.
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    crate::util::suspend_fullscreen_guard(5_000);
                     // Hide window when hide_on_close is enabled (regardless of tray status)
                     let window = _window.clone();
                     tauri::async_runtime::spawn(async move {
