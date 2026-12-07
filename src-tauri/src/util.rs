@@ -651,7 +651,9 @@ mod tests {
         suspend_fullscreen_guard(60_000);
         assert!(fullscreen_guard_suspended());
         // The stand-down lapses, so the next video fullscreen exit is guarded.
-        assert!(!fullscreen_guard_stands_down(now_millis().saturating_add(120_000)));
+        assert!(!fullscreen_guard_stands_down(
+            now_millis().saturating_add(120_000)
+        ));
     }
 
     #[test]
