@@ -1,8 +1,9 @@
-name: 打包百分兔（正式 · slim 全屏 · Windows+macOS+Linux）
+name: 打包百分兔（正式 · 完整+精简 全屏 · Windows+macOS+Linux）
 
-# 当前策略：一次运行只产出「正式环境 · 不内嵌 WebView2（slim）· 全屏」：
-#   正式 Windows x64/arm64、正式 macOS arm64/x64、正式 Linux x64 AppImage
-# 其它环境、普通窗口、无边框、内嵌 WebView2 大包的分支都保留为注释，需要时再启用。
+# 当前策略：一次运行同时产出「正式环境 · 完整包（内嵌 WebView2）+ 精简包（slim）· 全屏」：
+#   完整 prod：Windows x64/arm64、macOS arm64/x64、Linux x64 AppImage
+#   精简 prod_slim：仅 Windows x64/arm64（内嵌 WebView2 只影响 Windows）
+# 其它环境、普通窗口、无边框的分支保留为注释，需要时再启用。
 # 最后一个 job 会把所有产物合并成一个 zip，只需下载一次。
 
 on:
@@ -11,7 +12,7 @@ on:
       app_version:
         description: "版本号（必须比上一次大，例如 1.1.54）"
         required: true
-      # --- 以下选项已停用：现在固定只打「正式 · slim · 全屏 · 三端」 ---
+      # --- 以下选项已停用：现在固定只打「正式 · 完整+精简 · 全屏 · 三端」 ---
       # 需要其它组合时，取消注释这些 inputs，并同步启用下方 env / prepare 里对应的注释分支。
       # window_mode:
       #   description: "窗口模式：fullscreen（全屏无按钮）/ window（普通窗口）/ frameless（无标题栏）"
@@ -142,12 +143,12 @@ jobs:
         id: matrix
         shell: bash
         env:
-          # 固定三端 / 正式 / 不内嵌 WebView2（slim）：原动态取值保留在注释里。
+          # 固定三端 / 正式 / 完整包 + 精简包：原动态取值保留在注释里。
           PLATFORM: all
           # PLATFORM: ${{ inputs.platform || 'all' }}
           ENVIRONMENT: prod
           # ENVIRONMENT: ${{ inputs.environment || 'all' }}
-          BUNDLE_OVERRIDE: "false"
+          BUNDLE_OVERRIDE: "auto"
           # BUNDLE_OVERRIDE: ${{ inputs.bundle_webview || 'auto' }}
         run: |
           node -e '
@@ -158,22 +159,21 @@ jobs:
             const withBundle = (fallback) =>
               bundleOverride === "auto" ? fallback : bundleOverride === "true";
 
-            // 固定只产出：正式 + slim（不内嵌 WebView2）。
-            // 其它环境/大包组合停用，需要时取消下面注释并把上面 env 改回动态取值。
+            // 固定只产出：正式 + 完整包（内嵌 WebView2）+ 精简包（Windows 专用）。
+            // 其它环境停用，需要时取消下面注释并把上面 env 改回动态取值。
             const envs = [];
-            envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false });
-            // if (environment === "all" || environment === "prod") {
-            //   if (bundleOverride === "auto") {
-            //     // 正式版同时产出：内嵌 WebView2 的大包 + 不内嵌的精简包
-            //     envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
-            //     // The slim variant only drops the embedded WebView2 payload, which exists on
-            //     // Windows only. On macOS/Linux it would just repeat prod with an identical
-            //     // file name, so keep it Windows-only to save matrix jobs.
-            //     envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false, windowsOnly: true });
-            //   } else {
-            //     envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
-            //   }
-            // }
+            if (environment === "all" || environment === "prod") {
+              if (bundleOverride === "auto") {
+                // 正式版同时产出：内嵌 WebView2 的完整包 + 不内嵌的精简包
+                envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
+                // The slim variant only drops the embedded WebView2 payload, which exists on
+                // Windows only. On macOS/Linux it would just repeat prod with an identical
+                // file name, so keep it Windows-only to save matrix jobs.
+                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false, windowsOnly: true });
+              } else {
+                envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
+              }
+            }
             // if (environment === "all" || environment === "test") {
             //   envs.push({ key: "test", name: "百分兔测试", url: "https://tiku.baifentu.net/web_app/#/", domain: "tiku.baifentu.net", bundle: withBundle(false) });
             // }
@@ -681,20 +681,22 @@ jobs:
           BASE="https://sc.baifentu.net/web_app/download"
           mkdir -p bft
           cp installers/* bft/
-          win64=$(basename "$(ls bft/*_windows64_*.msi | head -1)")
-          winarm=$(basename "$(ls bft/*_windowsarm64_*.msi | head -1)")
-          mac64=$(basename "$(ls bft/*_macos64_*.dmg | head -1)")
-          macarm=$(basename "$(ls bft/*_macosarm64_*.dmg | head -1)")
+          win64_slim=$(basename "$(ls bft/prod_slim_windows64_*.msi | head -1)")
+          winarm_slim=$(basename "$(ls bft/prod_slim_windowsarm64_*.msi | head -1)")
+          win64_full=$(basename "$(ls bft/prod_windows64_*.msi | head -1)")
+          winarm_full=$(basename "$(ls bft/prod_windowsarm64_*.msi | head -1)")
+          mac64=$(basename "$(ls bft/prod_macos64_*.dmg | head -1)")
+          macarm=$(basename "$(ls bft/prod_macosarm64_*.dmg | head -1)")
           linux=$(basename "$(ls bft/*-linux-*.AppImage | head -1)")
           cat > bft/latest.json <<EOF
           {
             "windows-x64": {
               "version": "$VER",
-              "url": "$BASE/$win64"
+              "url": "$BASE/$win64_slim"
             },
             "windows-arm64": {
               "version": "$VER",
-              "url": "$BASE/$winarm"
+              "url": "$BASE/$winarm_slim"
             },
             "macos-x64": {
               "version": "$VER",
@@ -714,9 +716,11 @@ jobs:
           1 将zip内所有内容放到 /home/tiku/webApp/dist/download 下
           2 放好之后，复制下面内容给运营：
 
-          Windows x64: $BASE/$win64
+          Windows x64 精简: $BASE/$win64_slim
+          Windows x64 完整: $BASE/$win64_full
 
-          Windows arm64: $BASE/$winarm
+          Windows arm64 精简: $BASE/$winarm_slim
+          Windows arm64 完整: $BASE/$winarm_full
 
           macOS x64: $BASE/$mac64
 
@@ -762,20 +766,22 @@ jobs:
           BASE="https://sc.baifentu.net/web_app/download"
           mkdir -p bft
           cp installers/* bft/
-          win64=$(basename "$(ls bft/*_windows64_*.msi | head -1)")
-          winarm=$(basename "$(ls bft/*_windowsarm64_*.msi | head -1)")
-          mac64=$(basename "$(ls bft/*_macos64_*.dmg | head -1)")
-          macarm=$(basename "$(ls bft/*_macosarm64_*.dmg | head -1)")
+          win64_slim=$(basename "$(ls bft/prod_slim_windows64_*.msi | head -1)")
+          winarm_slim=$(basename "$(ls bft/prod_slim_windowsarm64_*.msi | head -1)")
+          win64_full=$(basename "$(ls bft/prod_windows64_*.msi | head -1)")
+          winarm_full=$(basename "$(ls bft/prod_windowsarm64_*.msi | head -1)")
+          mac64=$(basename "$(ls bft/prod_macos64_*.dmg | head -1)")
+          macarm=$(basename "$(ls bft/prod_macosarm64_*.dmg | head -1)")
           linux=$(basename "$(ls bft/*-linux-*.AppImage | head -1)")
           cat > bft/latest.json <<EOF
           {
             "windows-x64": {
               "version": "$VER",
-              "url": "$BASE/$win64"
+              "url": "$BASE/$win64_slim"
             },
             "windows-arm64": {
               "version": "$VER",
-              "url": "$BASE/$winarm"
+              "url": "$BASE/$winarm_slim"
             },
             "macos-x64": {
               "version": "$VER",
@@ -795,9 +801,11 @@ jobs:
           1 将zip内所有内容放到 /home/tiku/webApp/dist/download 下
           2 放好之后，复制下面内容给运营：
 
-          Windows x64: $BASE/$win64
+          Windows x64 精简: $BASE/$win64_slim
+          Windows x64 完整: $BASE/$win64_full
 
-          Windows arm64: $BASE/$winarm
+          Windows arm64 精简: $BASE/$winarm_slim
+          Windows arm64 完整: $BASE/$winarm_full
 
           macOS x64: $BASE/$mac64
 
@@ -823,10 +831,11 @@ jobs:
           gh release create "v${{ env.APP_VERSION }}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "百分兔 v${{ env.APP_VERSION }}" \
-            --notes "自动构建产物（正式 · slim · 全屏）
-            - Windows x64 / arm64
+            --notes "自动构建产物（正式 · 完整+精简 · 全屏）
+            - Windows x64 / arm64（完整 + 精简）
             - macOS arm64 / x64
             - Linux x64 AppImage
+            - latest.json 指向精简包；下载链接.txt 同时列出精简与完整包
             - 全部安装包一个压缩包：${{ env.ALL_IN_ONE_ZIP }}（下载这一个 zip，解压得到 bft 文件夹：全部安装包 + latest.json + 下载链接.txt）"
           for f in installers/*; do
             for attempt in 1 2 3; do
