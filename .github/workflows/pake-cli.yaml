@@ -698,6 +698,14 @@ jobs:
               "version": "$VER",
               "url": "$BASE/$winarm_slim"
             },
+            "windows-x64-full": {
+              "version": "$VER",
+              "url": "$BASE/$win64_full"
+            },
+            "windows-arm64-full": {
+              "version": "$VER",
+              "url": "$BASE/$winarm_full"
+            },
             "macos-x64": {
               "version": "$VER",
               "url": "$BASE/$mac64"
@@ -783,6 +791,14 @@ jobs:
               "version": "$VER",
               "url": "$BASE/$winarm_slim"
             },
+            "windows-x64-full": {
+              "version": "$VER",
+              "url": "$BASE/$win64_full"
+            },
+            "windows-arm64-full": {
+              "version": "$VER",
+              "url": "$BASE/$winarm_full"
+            },
             "macos-x64": {
               "version": "$VER",
               "url": "$BASE/$mac64"
@@ -835,7 +851,7 @@ jobs:
             - Windows x64 / arm64（完整 + 精简）
             - macOS arm64 / x64
             - Linux x64 AppImage
-            - latest.json 指向精简包；下载链接.txt 同时列出精简与完整包
+            - latest.json 的 windows-* 指向精简包，windows-*-full 为完整包；下载链接.txt 同时列出精简与完整包
             - 全部安装包一个压缩包：${{ env.ALL_IN_ONE_ZIP }}（下载这一个 zip，解压得到 bft 文件夹：全部安装包 + latest.json + 下载链接.txt）"
           for f in installers/*; do
             for attempt in 1 2 3; do
