@@ -388,6 +388,7 @@ jobs:
           INPUT_URL: ${{ matrix.url }}
           INPUT_NAME: ${{ matrix.name }}
           INPUT_FILE: ${{ matrix.file }}
+          INPUT_ENV: ${{ matrix.key }}
           INPUT_SAFE_DOMAIN: ${{ matrix.domain }}
           INPUT_APP_VERSION: ${{ env.APP_VERSION }}
           INPUT_WINDOW_MODE: ${{ env.WINDOW_MODE }}
