@@ -2,7 +2,7 @@ name: 打包百分兔（正式 · 完整+精简 全屏 · Windows+macOS+Linux）
 
 # 当前策略：一次运行同时产出「正式环境 · 完整包（内嵌 WebView2）+ 精简包（slim）· 全屏」：
 #   完整 prod：Windows x64/arm64、macOS arm64/x64、Linux x64 AppImage
-#   精简 prod_slim：仅 Windows x64/arm64（内嵌 WebView2 只影响 Windows）
+#   精简 prod_slim：Windows x64/arm64、macOS arm64/x64、Linux x64 AppImage
 # 其它环境、普通窗口、无边框的分支保留为注释，需要时再启用。
 # 最后一个 job 会把所有产物合并成一个 zip，只需下载一次。
 
@@ -159,17 +159,14 @@ jobs:
             const withBundle = (fallback) =>
               bundleOverride === "auto" ? fallback : bundleOverride === "true";
 
-            // 固定只产出：正式 + 完整包（内嵌 WebView2）+ 精简包（Windows 专用）。
+            // 固定只产出：正式 + 完整包（内嵌 WebView2/占位资源）+ 精简包。
             // 其它环境停用，需要时取消下面注释并把上面 env 改回动态取值。
             const envs = [];
             if (environment === "all" || environment === "prod") {
               if (bundleOverride === "auto") {
-                // 正式版同时产出：内嵌 WebView2 的完整包 + 不内嵌的精简包
+                // 正式版同时产出：完整包 + 精简包（三端都出）
                 envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: true });
-                // The slim variant only drops the embedded WebView2 payload, which exists on
-                // Windows only. On macOS/Linux it would just repeat prod with an identical
-                // file name, so keep it Windows-only to save matrix jobs.
-                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false, windowsOnly: true });
+                envs.push({ key: "prod_slim", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: false });
               } else {
                 envs.push({ key: "prod", name: "百分兔", url: "https://sc.baifentu.net/web_app/#/", domain: "sc.baifentu.net", bundle: withBundle(true) });
               }
@@ -418,7 +415,7 @@ jobs:
           node dist/cli.js "${ARGS[@]}"
 
           APPIMAGE="$INPUT_NAME.AppImage"
-          STAMPED="$INPUT_FILE-linux-$INPUT_ARCH-v$INPUT_APP_VERSION.AppImage"
+          STAMPED="${INPUT_ENV}-linux-${INPUT_ARCH}-v${INPUT_APP_VERSION}.AppImage"
           if [ ! -f "$APPIMAGE" ]; then
             FOUND=$(find src-tauri/target -name '*.AppImage' -type f | head -1)
             if [ -n "$FOUND" ]; then cp -f "$FOUND" "$APPIMAGE"; fi
@@ -439,12 +436,13 @@ jobs:
         shell: bash
         env:
           INPUT_FILE: ${{ matrix.file }}
+          INPUT_ENV: ${{ matrix.key }}
           INPUT_ARCH: ${{ matrix.arch }}
           INPUT_APP_VERSION: ${{ env.APP_VERSION }}
         run: |
           set -euo pipefail
 
-          APPIMAGE="$INPUT_FILE-linux-$INPUT_ARCH-v$INPUT_APP_VERSION.AppImage"
+          APPIMAGE="${INPUT_ENV}-linux-${INPUT_ARCH}-v${INPUT_APP_VERSION}.AppImage"
           if [ ! -f "$APPIMAGE" ]; then
             echo "::error::AppImage not found: $APPIMAGE"
             exit 1
@@ -649,7 +647,7 @@ jobs:
           path: |
             *_windows*.msi
             *_macos*.dmg
-            ${{ matrix.file }}-linux-${{ matrix.arch }}-v${{ env.APP_VERSION }}.AppImage
+            *-linux-*.AppImage
           retention-days: 3
           if-no-files-found: error
 
@@ -685,9 +683,12 @@ jobs:
           winarm_slim=$(basename "$(ls bft/prod_slim_windowsarm64_*.msi | head -1)")
           win64_full=$(basename "$(ls bft/prod_windows64_*.msi | head -1)")
           winarm_full=$(basename "$(ls bft/prod_windowsarm64_*.msi | head -1)")
-          mac64=$(basename "$(ls bft/prod_macos64_*.dmg | head -1)")
-          macarm=$(basename "$(ls bft/prod_macosarm64_*.dmg | head -1)")
-          linux=$(basename "$(ls bft/*-linux-*.AppImage | head -1)")
+          mac64_slim=$(basename "$(ls bft/prod_slim_macos64_*.dmg | head -1)")
+          macarm_slim=$(basename "$(ls bft/prod_slim_macosarm64_*.dmg | head -1)")
+          mac64_full=$(basename "$(ls bft/prod_macos64_*.dmg | head -1)")
+          macarm_full=$(basename "$(ls bft/prod_macosarm64_*.dmg | head -1)")
+          linux_slim=$(basename "$(ls bft/prod_slim-linux-*.AppImage | head -1)")
+          linux_full=$(basename "$(ls bft/prod-linux-*.AppImage | head -1)")
           cat > bft/latest.json <<EOF
           {
             "windows-x64": {
@@ -698,6 +699,18 @@ jobs:
               "version": "$VER",
               "url": "$BASE/$winarm_slim"
             },
+            "macos-x64": {
+              "version": "$VER",
+              "url": "$BASE/$mac64_slim"
+            },
+            "macos-arm64": {
+              "version": "$VER",
+              "url": "$BASE/$macarm_slim"
+            },
+            "linux-x64": {
+              "version": "$VER",
+              "url": "$BASE/$linux_slim"
+            },
             "windows-x64-full": {
               "version": "$VER",
               "url": "$BASE/$win64_full"
@@ -706,17 +719,17 @@ jobs:
               "version": "$VER",
               "url": "$BASE/$winarm_full"
             },
-            "macos-x64": {
+            "macos-x64-full": {
               "version": "$VER",
-              "url": "$BASE/$mac64"
+              "url": "$BASE/$mac64_full"
             },
-            "macos-arm64": {
+            "macos-arm64-full": {
               "version": "$VER",
-              "url": "$BASE/$macarm"
+              "url": "$BASE/$macarm_full"
             },
-            "linux-x64": {
+            "linux-x64-full": {
               "version": "$VER",
-              "url": "$BASE/$linux"
+              "url": "$BASE/$linux_full"
             }
           }
           EOF
@@ -730,11 +743,14 @@ jobs:
           Windows arm64 精简: $BASE/$winarm_slim
           Windows arm64 完整: $BASE/$winarm_full
 
-          macOS x64: $BASE/$mac64
+          macOS x64 精简: $BASE/$mac64_slim
+          macOS x64 完整: $BASE/$mac64_full
 
-          macOS arm64: $BASE/$macarm
+          macOS arm64 精简: $BASE/$macarm_slim
+          macOS arm64 完整: $BASE/$macarm_full
 
-          Linux x64: $BASE/$linux
+          Linux x64 精简: $BASE/$linux_slim
+          Linux x64 完整: $BASE/$linux_full
           EOF
           ls -lh bft
 
@@ -778,9 +794,12 @@ jobs:
           winarm_slim=$(basename "$(ls bft/prod_slim_windowsarm64_*.msi | head -1)")
           win64_full=$(basename "$(ls bft/prod_windows64_*.msi | head -1)")
           winarm_full=$(basename "$(ls bft/prod_windowsarm64_*.msi | head -1)")
-          mac64=$(basename "$(ls bft/prod_macos64_*.dmg | head -1)")
-          macarm=$(basename "$(ls bft/prod_macosarm64_*.dmg | head -1)")
-          linux=$(basename "$(ls bft/*-linux-*.AppImage | head -1)")
+          mac64_slim=$(basename "$(ls bft/prod_slim_macos64_*.dmg | head -1)")
+          macarm_slim=$(basename "$(ls bft/prod_slim_macosarm64_*.dmg | head -1)")
+          mac64_full=$(basename "$(ls bft/prod_macos64_*.dmg | head -1)")
+          macarm_full=$(basename "$(ls bft/prod_macosarm64_*.dmg | head -1)")
+          linux_slim=$(basename "$(ls bft/prod_slim-linux-*.AppImage | head -1)")
+          linux_full=$(basename "$(ls bft/prod-linux-*.AppImage | head -1)")
           cat > bft/latest.json <<EOF
           {
             "windows-x64": {
@@ -791,6 +810,18 @@ jobs:
               "version": "$VER",
               "url": "$BASE/$winarm_slim"
             },
+            "macos-x64": {
+              "version": "$VER",
+              "url": "$BASE/$mac64_slim"
+            },
+            "macos-arm64": {
+              "version": "$VER",
+              "url": "$BASE/$macarm_slim"
+            },
+            "linux-x64": {
+              "version": "$VER",
+              "url": "$BASE/$linux_slim"
+            },
             "windows-x64-full": {
               "version": "$VER",
               "url": "$BASE/$win64_full"
@@ -799,17 +830,17 @@ jobs:
               "version": "$VER",
               "url": "$BASE/$winarm_full"
             },
-            "macos-x64": {
+            "macos-x64-full": {
               "version": "$VER",
-              "url": "$BASE/$mac64"
+              "url": "$BASE/$mac64_full"
             },
-            "macos-arm64": {
+            "macos-arm64-full": {
               "version": "$VER",
-              "url": "$BASE/$macarm"
+              "url": "$BASE/$macarm_full"
             },
-            "linux-x64": {
+            "linux-x64-full": {
               "version": "$VER",
-              "url": "$BASE/$linux"
+              "url": "$BASE/$linux_full"
             }
           }
           EOF
@@ -823,11 +854,14 @@ jobs:
           Windows arm64 精简: $BASE/$winarm_slim
           Windows arm64 完整: $BASE/$winarm_full
 
-          macOS x64: $BASE/$mac64
+          macOS x64 精简: $BASE/$mac64_slim
+          macOS x64 完整: $BASE/$mac64_full
 
-          macOS arm64: $BASE/$macarm
+          macOS arm64 精简: $BASE/$macarm_slim
+          macOS arm64 完整: $BASE/$macarm_full
 
-          Linux x64: $BASE/$linux
+          Linux x64 精简: $BASE/$linux_slim
+          Linux x64 完整: $BASE/$linux_full
           EOF
           ls -lh bft
 
@@ -849,9 +883,9 @@ jobs:
             --title "百分兔 v${{ env.APP_VERSION }}" \
             --notes "自动构建产物（正式 · 完整+精简 · 全屏）
             - Windows x64 / arm64（完整 + 精简）
-            - macOS arm64 / x64
-            - Linux x64 AppImage
-            - latest.json 的 windows-* 指向精简包，windows-*-full 为完整包；下载链接.txt 同时列出精简与完整包
+            - macOS arm64 / x64（完整 + 精简）
+            - Linux x64 AppImage（完整 + 精简）
+            - latest.json 的 windows-*/macos-*/linux-* 指向精简包，*-full 为完整包；下载链接.txt 同时列出精简与完整包
             - 全部安装包一个压缩包：${{ env.ALL_IN_ONE_ZIP }}（下载这一个 zip，解压得到 bft 文件夹：全部安装包 + latest.json + 下载链接.txt）"
           for f in installers/*; do
             for attempt in 1 2 3; do
